@@ -10,7 +10,7 @@
 // =====================================================================
 const Multiplayer = {
     config: {
-        serverUrl: 'https://world-of-adventures-server.onrender.com',            // np. 'https://world-of-adventures-server.onrender.com'
+        serverUrl: 'https://world-of-adventures-server.onrender.com',   // np. 'https://world-of-adventures-server.onrender.com'
         sendHz: 10,
         maxAvatars: 12,
         interp: 10,               // [1/s] jak szybko awatar dąży do pozycji z serwera
@@ -86,8 +86,11 @@ const Multiplayer = {
             sock.on('players', (list) => this._onPlayers(list));
             sock.on('left', (id) => this._removeRemote(id));
             sock.on('correct', (c) => this._onCorrect(c));
+            sock.on('attack', (id) => { const r = this._remote.get(id); if (r) r.atk = 0; });
         }).catch(() => this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'));
     },
+
+    sendAttack() { if (this._socket && this.connected) this._socket.emit('attack'); },
 
     disconnect() {
         if (this._socket) { try { this._socket.disconnect(); } catch (e) {} this._socket = null; }
@@ -114,6 +117,10 @@ const Multiplayer = {
             let r = this._remote.get(p.id);
             if (!r) r = this._addRemote(p, m);
             r.tx = m.x; r.tz = m.z; r.rot = Number.isFinite(p.rot) ? p.rot : r.rot; r.speed = p.speed || 0;
+            if (r.hl !== (p.hl || '') || r.hr !== (p.hr || '')) {      // zmiana przedmiotów w dłoniach
+                r.hl = p.hl || ''; r.hr = p.hr || '';
+                if (typeof Inventory !== 'undefined') Inventory._applyHeld(r.avatar, { handL: r.hl || null, handR: r.hr || null });
+            }
         }
         for (const id of Array.from(this._remote.keys())) if (!seen.has(id)) this._removeRemote(id);
     },
@@ -126,7 +133,7 @@ const Multiplayer = {
         const label = this._makeLabel(p.name || 'Gracz');
         group.add(label);
         this._scene.add(group);
-        const r = { avatar, group, label, tx: m.x, tz: m.z, rot: p.rot || 0, speed: 0, name: p.name, y: 0 };
+        const r = { avatar, group, label, tx: m.x, tz: m.z, rot: p.rot || 0, speed: 0, name: p.name, y: 0, atk: -1, hl: '', hr: '' };
         this._remote.set(p.id, r);
         return r;
     },
@@ -168,7 +175,8 @@ const Multiplayer = {
             const pos = this._player.position;
             const ll = this._geo.mToLatLon(pos.x, pos.z);
             const st = (typeof playerController !== 'undefined' && playerController.state) || {};
-            this._socket.volatile.emit('state', { lat: ll.lat, lon: ll.lon, rot: this._player.rotation.y, speed: st.speed || 0 });
+            this._socket.volatile.emit('state', { lat: ll.lat, lon: ll.lon, rot: this._player.rotation.y, speed: st.speed || 0,
+                hl: (typeof Inventory !== 'undefined' && Inventory.equip.handL) || '', hr: (typeof Inventory !== 'undefined' && Inventory.equip.handR) || '' });
         }
 
         // interpolacja innych graczy
@@ -185,6 +193,10 @@ const Multiplayer = {
             const moving = Math.hypot(dx, dz) * c.interp;      // faktyczna prędkość pozorna [m/s]
             const speed = Math.min(c.maxSpeed, Math.max(r.speed, moving > 0.3 ? moving : 0));
             r.avatar.update(delta, { speed, maxSpeed: c.maxSpeed, slope: 0, grounded: true, groundHeight: getHeight || null });
+            if (r.atk >= 0 && typeof Gather !== 'undefined') {      // zamach innego gracza
+                r.atk += delta;
+                if (r.atk >= Gather.total) r.atk = -1; else Gather._applyPose(r.avatar, r.atk);
+            }
         }
     }
 };

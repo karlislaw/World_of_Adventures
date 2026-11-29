@@ -77,6 +77,7 @@ const Gather = {
         this._target = Plants.nearestHittable(p, this.config.reach, this._player.rotation.y);
         this._t = 0;
         this._hitDone = false;
+        if (typeof Multiplayer !== 'undefined') Multiplayer.sendAttack();   // inni gracze zobaczą zamach
         return true;
     },
 
@@ -106,6 +107,21 @@ const Gather = {
             pl.rotation.y += diff * Math.min(1, delta * c.turnRate);
         }
 
+        // trafienie na końcu uderzenia
+        if (!this._hitDone && t >= c.windup + c.strike) {
+            this._hitDone = true;
+            this._onHit();
+        }
+
+        this._applyPose(av, t);
+
+        if (t >= total) { this._t = -1; this._target = null; }
+    },
+
+    // Nakłada pozę zamachu w chwili t [s] na dowolną postać (własną lub innego gracza w multiplayerze).
+    // Wołać PO avatar.update().
+    _applyPose(av, t) {
+        const c = this.config, total = this.total;
         // poza docelowa w danej chwili
         const U = this.POSE_UP, H = this.POSE_HIT, E = this.POSE_END, pose = [0, 0, 0, 0];
         const ease = (x) => x * x * (3 - 2 * x);
@@ -119,12 +135,6 @@ const Gather = {
             mix(H, E, ease(Math.min(1, (t - c.windup - c.strike) / c.recover)));
         }
 
-        // trafienie na końcu uderzenia
-        if (!this._hitDone && t >= c.windup + c.strike) {
-            this._hitDone = true;
-            this._onHit();
-        }
-
         // waga nakładki: płynne wejście i wyjście z animacji bazowej (idle/chód)
         let w = 1;
         if (t < c.blendIn) w = ease(t / c.blendIn);
@@ -135,7 +145,6 @@ const Gather = {
         av.parts.armLowerR.rotation.x = lerp(low0.x, pose[2]);
         av.parts.torso.rotation.x = lerp(tor0.x, pose[3]);
 
-        if (t >= total) { this._t = -1; this._target = null; }
     },
 
     _onHit() {

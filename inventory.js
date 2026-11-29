@@ -374,14 +374,15 @@ const Inventory = {
     },
 
     // Trzymane przedmioty w dłoniach danej postaci (usuwa stare, dodaje aktualne)
-    _applyHeld(avatar) {
+    _applyHeld(avatar, equip) {
+        equip = equip || this.equip;      // inny gracz (multiplayer) podaje własny zestaw: { handL, handR }
         for (const slot of ['handL', 'handR']) {
             const hand = avatar.parts[slot];            // pivot dłoni (nazwy części: handL, handR)
             if (!hand) continue;
             for (let i = hand.children.length - 1; i >= 0; i--) {
                 if (hand.children[i].userData.held) hand.remove(hand.children[i]);
             }
-            const id = this.equip[slot], it = id && this.items[id];
+            const id = equip[slot], it = id && this.items[id];
             if (it && it.held) {
                 const obj = it.held();
                 obj.userData.held = true;
