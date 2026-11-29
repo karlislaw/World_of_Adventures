@@ -10,7 +10,7 @@
 // =====================================================================
 const Multiplayer = {
     config: {
-        serverUrl: '',            // np. 'https://world-of-adventures-server.onrender.com'
+        serverUrl: 'https://world-of-adventures-server.onrender.com',            // np. 'https://world-of-adventures-server.onrender.com'
         sendHz: 10,
         maxAvatars: 12,
         interp: 10,               // [1/s] jak szybko awatar dąży do pozycji z serwera
