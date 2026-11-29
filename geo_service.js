@@ -75,6 +75,14 @@ class GeoService {
         };
     }
 
+    // Odwrotność latlonToM: metry świata -> współrzędne geograficzne (do wymiany pozycji w multiplayerze)
+    mToLatLon(x, z) {
+        return {
+            lat: this.START_LAT - z / this.m_per_lat,
+            lon: this.START_LON + x / this.m_per_lon
+        };
+    }
+
     // Granice kafelka (lat/lon)
     tileBounds(tx, ty, zoom = 14) {
         const n = Math.pow(2, zoom);

@@ -243,6 +243,7 @@ function initGame() {
     Inventory.bindAvatar(avatar);      // przedmioty z rąk (np. kamień) pojawiają się w dłoniach postaci
     playerGroup.position.set(spawn.x, getTerrainHeight(spawn.x, spawn.z), spawn.z);   // realna pozycja GPS gracza
     scene.add(playerGroup);
+    Multiplayer.init(scene, playerGroup, geoService);   // inni gracze (połączenie dopiero po START)
 
     cameraController = new OrbitCameraController(camera, playerGroup.position, renderer.domElement, getTerrainHeight);
     playerController = new PlayerController(playerGroup, cameraController, renderer.domElement);
@@ -447,6 +448,7 @@ function animate() {
     playerController.update(delta, getTerrainHeight);
     Plants.resolveCollision(playerGroup.position);   // pnie drzew i krzaki są twarde
     avatar.update(delta, playerController.state);
+    Multiplayer.update(delta, getTerrainHeight);     // wysyłanie pozycji + inni gracze
     Gather.update(delta);                            // zamach kamieniem nakładany na pozę postaci
     Inventory.update(delta, playerGroup.position);   // podnoszenie kamieni; przy otwartym plecaku rysuje podgląd postaci
     cameraController.update();
@@ -494,6 +496,7 @@ window.addEventListener('resize', () => {
 // Menu (nakładka z przyciskami) i świat startują od razu: świat ładuje się w tle za menu,
 // a przycisk START odblokowuje się, gdy kafelek startowy jest gotowy.
 Menu.init(() => {
+    Multiplayer.connect();            // serwer multiplayer (jeśli ustawiono adres)
     playerGroup.visible = true;       // koniec menu: postać z gry wraca na scenę, kamera przechodzi pod kontrolę gracza
     console.log("Gra rozpoczęta!");
 });
