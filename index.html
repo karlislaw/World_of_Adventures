@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>World of Adventures</title>
+    <meta name="theme-color" content="#2b5d8a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="World of Adventures">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" href="icon-192.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            width: 100%;
+            height: 100%;
+            background-color: #000;
+            font-family: sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        canvas { touch-action: none; display: block; }
+        /* Wirtualny Joystick */
+        #joystick-zone {
+            position: absolute;
+            bottom: 40px;
+            left: 40px;
+            width: 120px;
+            height: 120px;
+            background: rgba(255, 255, 255, 0.15);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            touch-action: none;
+            z-index: 10;
+        }
+        #joystick-knob {
+            position: absolute;
+            top: 35px;
+            left: 35px;
+            width: 50px;
+            height: 50px;
+            background: rgba(255, 255, 255, 0.6);
+            border-radius: 50%;
+            pointer-events: none;
+        }
+        #debug-info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #fff;
+            font-size: 12px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 6px 10px;
+            border-radius: 4px;
+            pointer-events: none;
+            z-index: 10;
+            max-width: calc(100% - 86px);   /* miejsce na przycisk plecaka z prawej */
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+    <div id="debug-info">Ładowanie świata...</div>
+    <div id="canvas-container"></div>
+
+    <div id="joystick-zone">
+        <div id="joystick-knob"></div>
+    </div>
+
+    <script src="height_field.js"></script>
+    <script src="biomes.js"></script>
+    <script src="plants.js"></script>
+    <script src="trees.js"></script>
+    <script src="buildings.js"></script>
+    <script src="stones.js"></script>
+    <script src="ground.js"></script>
+    <script src="hair.js"></script>
+    <script src="player.js"></script>
+    <script src="camera.js"></script>
+    <script src="player_controller.js"></script>
+    <script src="auth.js"></script>
+    <script src="inventory.js"></script>
+    <script src="crafting.js"></script>
+    <script src="gather.js"></script>
+    <script src="geo_service.js"></script>
+    <script src="osm_parser.js"></script>
+    <script src="menu.js"></script>
+    <script src="main.js"></script>
+    <script>
+        // PWA: pozwala zainstalować grę z Chrome ("Dodaj do ekranu głównego"); service worker nie psuje aktualizacji (sieć ma pierwszeństwo)
+        if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    </script>
+</body>
+</html>

@@ -1,0 +1,238 @@
+class GeoService {
+    constructor() {
+        // UWAGA: ogranicz ten klucz w panelu MapTiler do swojej domeny (Allowed HTTP origins)
+        this.MAPTILER_KEY = "YsDJQbCc4DS9kFq4a06G";
+        // Punkt zerowy świata (0,0). Ustawiany przez setOrigin(); wartości poniżej to pozycja awaryjna,
+        // używana, gdy nie da się ustalić pozycji GPS gracza.
+        this.DEFAULT_LAT = 50.056264;
+        this.DEFAULT_LON = 18.448837;
+        this.START_LAT = this.DEFAULT_LAT;
+        this.START_LON = this.DEFAULT_LON;
+
+        this.m_per_lat = 111132.0;
+        this.m_per_lon = 111320.0 * Math.cos(this.degToRad(this.START_LAT));
+
+        this.OVERPASS_HOSTS = [
+            'https://overpass-api.de/api/interpreter',
+            'https://overpass.kumi.systems/api/interpreter'
+        ];
+        this._overpassChain = Promise.resolve(); // zapytania do Overpass idą jedno po drugim
+        this._dbPromise = null;
+
+        // Statystyki skąd przyszły dane (pokazywane w debugu): cache = IndexedDB, net = sieć
+        this.stats = { terrainCache: 0, terrainNet: 0, osmCache: 0, osmNet: 0, db: '?' };
+    }
+
+    // Zmienia punkt zerowy świata (wołać przed utworzeniem HeightField, workera i parsowaniem OSM)
+    setOrigin(lat, lon) {
+        this.START_LAT = lat;
+        this.START_LON = lon;
+        this.m_per_lon = 111320.0 * Math.cos(this.degToRad(lat));
+    }
+
+    // Odległość w metrach między dwoma punktami (przybliżenie płaskie, wystarczające na kilkadziesiąt km)
+    distanceM(lat1, lon1, lat2, lon2) {
+        const dx = (lon2 - lon1) * 111320.0 * Math.cos(this.degToRad((lat1 + lat2) / 2));
+        const dz = (lat2 - lat1) * 111132.0;
+        return Math.hypot(dx, dz);
+    }
+
+    // Ustala pozycję gracza: GPS -> ostatnia zapamiętana -> pozycja domyślna.
+    // Zawsze się rozstrzyga (nigdy nie odrzuca): { lat, lon, accuracy, source: 'gps'|'saved'|'default', note }
+    locate(timeoutMs = 12000) {
+        const LAST_KEY = 'geo_lastpos_v1';
+        const fallback = (note) => {
+            try {
+                const v = JSON.parse(localStorage.getItem(LAST_KEY));
+                if (v && isFinite(v.lat) && isFinite(v.lon)) return { lat: v.lat, lon: v.lon, accuracy: null, source: 'saved', note };
+            } catch (e) {}
+            return { lat: this.DEFAULT_LAT, lon: this.DEFAULT_LON, accuracy: null, source: 'default', note };
+        };
+        return new Promise((resolve) => {
+            if (!('geolocation' in navigator)) return resolve(fallback('brak obsługi GPS w przeglądarce'));
+            let done = false;
+            const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
+            const timer = setTimeout(() => finish(fallback('przekroczono czas oczekiwania na GPS')), timeoutMs + 2000);
+            navigator.geolocation.getCurrentPosition(
+                (p) => {
+                    const r = { lat: p.coords.latitude, lon: p.coords.longitude, accuracy: p.coords.accuracy, source: 'gps', note: '' };
+                    try { localStorage.setItem(LAST_KEY, JSON.stringify({ lat: r.lat, lon: r.lon })); } catch (e) {}
+                    finish(r);
+                },
+                (err) => finish(fallback(err && err.code === 1 ? 'brak zgody na lokalizację' : (err && err.message) || 'błąd GPS')),
+                { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30000 }
+            );
+        });
+    }
+
+    degToRad(deg) { return deg * Math.PI / 180.0; }
+    radToDeg(rad) { return rad * 180.0 / Math.PI; }
+
+    latlonToM(lat, lon) {
+        return {
+            x: (lon - this.START_LON) * this.m_per_lon,
+            z: (this.START_LAT - lat) * this.m_per_lat
+        };
+    }
+
+    // Granice kafelka (lat/lon)
+    tileBounds(tx, ty, zoom = 14) {
+        const n = Math.pow(2, zoom);
+        const lon = x => x / n * 360 - 180;
+        const lat = y => this.radToDeg(Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))));
+        return { north: lat(ty), south: lat(ty + 1), west: lon(tx), east: lon(tx + 1) };
+    }
+
+    // ---------- Cache w IndexedDB (kafelki i OSM nie pobierają się drugi raz) ----------
+    _db() {
+        if (!this._dbPromise) {
+            this._dbPromise = new Promise(resolve => {
+                try {
+                    const rq = indexedDB.open('geo-cache', 1);
+                    rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+                    rq.onsuccess = () => { this.stats.db = 'ok'; resolve(rq.result); };
+                    rq.onerror = () => { this.stats.db = 'BŁĄD'; resolve(null); };
+                } catch (e) { this.stats.db = 'BRAK'; resolve(null); }
+            });
+        }
+        return this._dbPromise;
+    }
+
+    async cacheGet(key) {
+        const db = await this._db();
+        if (!db) return null;
+        return new Promise(resolve => {
+            try {
+                const rq = db.transaction('kv').objectStore('kv').get(key);
+                rq.onsuccess = () => resolve(rq.result === undefined ? null : rq.result);
+                rq.onerror = () => resolve(null);
+            } catch (e) { resolve(null); }
+        });
+    }
+
+    async cachePut(key, value) {
+        const db = await this._db();
+        if (!db) return;
+        try { db.transaction('kv', 'readwrite').objectStore('kv').put(value, key); } catch (e) { /* cache jest opcjonalny */ }
+    }
+
+    async _fetch(url, options = {}, timeoutMs = 30000) {
+        const ctrl = new AbortController();
+        const id = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            return await fetch(url, { ...options, signal: ctrl.signal });
+        } finally {
+            clearTimeout(id);
+        }
+    }
+
+    // ---------- Teren (MapTiler terrain-rgb-v2) ----------
+    async fetchTerrainTile(tx, ty, zoom = 14) {
+        const cacheKey = `terrain:${zoom}/${tx}/${ty}`;
+        let blob = await this.cacheGet(cacheKey);
+
+        if (!(blob instanceof Blob)) {
+            const url = `https://api.maptiler.com/tiles/terrain-rgb-v2/${zoom}/${tx}/${ty}.webp?key=${this.MAPTILER_KEY}`;
+            const res = await this._fetch(url, {}, 20000);
+            if (!res.ok) throw new Error(`MapTiler HTTP ${res.status} (${zoom}/${tx}/${ty})`);
+            blob = await res.blob();
+            this.cachePut(cacheKey, blob);
+            this.stats.terrainNet++;
+            console.log(`[GeoService] teren ${zoom}/${tx}/${ty}: z SIECI`);
+        } else {
+            this.stats.terrainCache++;
+            console.log(`[GeoService] teren ${zoom}/${tx}/${ty}: z CACHE`);
+        }
+
+        let bmp;
+        try {
+            bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        } catch (e) {
+            bmp = await createImageBitmap(blob);
+        }
+
+        const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bmp, 0, 0);
+        const d = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+
+        const heights = new Float32Array(bmp.width * bmp.height);
+        for (let i = 0; i < heights.length; i++) {
+            heights[i] = -10000.0 + (d[i * 4] * 65536.0 + d[i * 4 + 1] * 256.0 + d[i * 4 + 2]) * 0.1;
+        }
+        const size = bmp.width;
+        if (bmp.close) bmp.close();
+        return { tx, ty, size, heights };
+    }
+
+    // ---------- OSM (Overpass) dla całego kafelka ----------
+    async fetchOsmForTile(tx, ty, zoom = 14) {
+        const cacheKey = `osm3:${zoom}/${tx}/${ty}`;   // osm3 = zapytanie z użytkami (stary cache pominięty)
+        const cached = await this.cacheGet(cacheKey);
+        if (cached && cached.elements && Date.now() - cached.t < 7 * 24 * 3600 * 1000) {
+            this.stats.osmCache++;
+            console.log(`[GeoService] OSM ${zoom}/${tx}/${ty}: z CACHE`);
+            return cached.elements;
+        }
+
+        const b = this.tileBounds(tx, ty, zoom);
+        const bbox = `${b.south},${b.west},${b.north},${b.east}`;
+        // Relacje (multipolygony) potrzebne dla dużych jezior i lasów - ich krawędzie są w członkach relacji
+        const query = `[out:json][timeout:90];(` +
+            `way["highway"](${bbox});` +
+            `way["building"](${bbox});` +
+            `way["waterway"~"^(river|stream|canal|drain|ditch)$"](${bbox});` +
+            `way["natural"="water"](${bbox});` +
+            `way["landuse"="reservoir"](${bbox});` +
+            `way["waterway"="riverbank"](${bbox});` +
+            `way["natural"="wood"](${bbox});` +
+            `way["landuse"="forest"](${bbox});` +
+            `relation["natural"="water"](${bbox});` +
+            `relation["natural"="wood"](${bbox});` +
+            `relation["landuse"="forest"](${bbox});` +
+            // pokrycie terenu: hałdy, użytki, zabudowa, krzaki, bagna, skały, piasek
+            `way["man_made"="spoil_heap"](${bbox});` +
+            `way["landuse"~"^(landfill|quarry|farmland|farmyard|meadow|grass|village_green|recreation_ground|cemetery|orchard|vineyard|allotments|residential|industrial|commercial|retail|brownfield)$"](${bbox});` +
+            `way["natural"~"^(scrub|heath|grassland|wetland|bare_rock|scree|sand|beach)$"](${bbox});` +
+            `relation["man_made"="spoil_heap"](${bbox});` +
+            `relation["landuse"~"^(landfill|quarry|farmland|meadow|residential|industrial)$"](${bbox});` +
+            `relation["natural"~"^(scrub|heath|grassland|wetland|bare_rock|sand)$"](${bbox});` +
+            `);out geom;`;
+
+        const elements = await this._overpassQueued(query);
+        this.cachePut(cacheKey, { t: Date.now(), elements });
+        this.stats.osmNet++;
+        console.log(`[GeoService] OSM ${zoom}/${tx}/${ty}: z SIECI`);
+        return elements;
+    }
+
+    _overpassQueued(query) {
+        const run = this._overpassChain.then(() => this._overpassTry(query));
+        const pause = () => new Promise(r => setTimeout(r, 600));
+        this._overpassChain = run.then(pause, pause);
+        return run;
+    }
+
+    async _overpassTry(query) {
+        let lastErr = null;
+        for (const host of this.OVERPASS_HOSTS) {
+            try {
+                const res = await this._fetch(host, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: 'data=' + encodeURIComponent(query)
+                }, 100000);
+                if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
+                const data = await res.json();
+                if (data.remark && /timed out|out of memory/i.test(data.remark)) {
+                    throw new Error('Overpass: ' + data.remark);
+                }
+                return data.elements || [];
+            } catch (e) {
+                lastErr = e;
+                console.warn('[GeoService] Overpass', host, e.message || e);
+            }
+        }
+        throw lastErr || new Error('Overpass niedostępny');
+    }
+}

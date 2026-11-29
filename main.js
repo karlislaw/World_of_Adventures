@@ -1,0 +1,510 @@
+// --- KONFIGURACJA GŁÓWNA ---
+const CHUNK_SIZE = 16;
+// Parametry w adresie strony do testów wydajności na telefonie, np. index.html?pr=1&aa=0&r=3
+//   pr - maksymalny współczynnik pikseli (domyślnie 1.5; 2 = ostrzej, ale wolniej)
+//   aa - antyaliasing: 1 włączony (domyślnie), 0 wyłączony
+//   r  - promień widoczności w chunkach (domyślnie 4)
+const URL_PARAMS = new URLSearchParams(location.search);
+const urlNum = (name, def) => { const v = parseFloat(URL_PARAMS.get(name)); return isFinite(v) ? v : def; };
+const VIEW_RADIUS = Math.max(1, Math.min(8, Math.round(urlNum('r', 4))));   // promień widoczności w chunkach
+const PIXEL_RATIO = Math.max(0.5, Math.min(window.devicePixelRatio || 1, urlNum('pr', 1.5)));
+const ANTIALIAS = urlNum('aa', 1) !== 0;
+const ZOOM = 14;            // zoom kafelków MapTiler / OSM (~1,5 km na kafelek)
+const PREFETCH = 300;       // [m] ile przed krawędzią kafelka zaczynamy pobierać następny
+const MAX_INFLIGHT = 8;     // maks. liczba chunków naraz w workerze
+
+const geoService = new GeoService();
+const osmParser = new OsmParser(geoService);
+// Punkt zerowy świata, pole wysokości i worker powstają dopiero po ustaleniu pozycji GPS (startWorld)
+let heightField = null;
+let worker = null;
+let spawn = { x: 0, z: 0, info: null };      // pozycja startowa gracza we współrzędnych świata + opis źródła pozycji
+const getTerrainHeight = (gx, gz) => heightField.sample(gx, gz);
+
+// Punkt zerowy świata jest zapamiętany między uruchomieniami, żeby zebrane kamienie (klucze liczone od punktu
+// zerowego) zgadzały się po restarcie. Gdy gracz jest dalej niż ORIGIN_RESET_M od zapamiętanego punktu
+// (precyzja float32 maleje z odległością), punktem zerowym zostaje bieżąca pozycja.
+const ORIGIN_KEY = 'geo_origin_v1';
+const ORIGIN_RESET_M = 15000;
+
+function pickOrigin(loc) {
+    try {
+        const o = JSON.parse(localStorage.getItem(ORIGIN_KEY));
+        if (o && isFinite(o.lat) && isFinite(o.lon) &&
+            geoService.distanceM(o.lat, o.lon, loc.lat, loc.lon) < ORIGIN_RESET_M) return o;
+    } catch (e) {}
+    const o = { lat: loc.lat, lon: loc.lon };
+    try { localStorage.setItem(ORIGIN_KEY, JSON.stringify(o)); } catch (e) {}
+    return o;
+}
+
+function startWorld(loc) {
+    const origin = pickOrigin(loc);
+    geoService.setOrigin(origin.lat, origin.lon);
+    const p = geoService.latlonToM(loc.lat, loc.lon);
+    spawn = { x: p.x, z: p.z, info: loc };
+
+    heightField = new HeightField(geoService.START_LAT, geoService.START_LON, ZOOM);
+    worker = new Worker('terrain_worker.js');
+    worker.postMessage({
+        type: 'INIT',
+        lat: geoService.START_LAT,
+        lon: geoService.START_LON,
+        chunkSize: CHUNK_SIZE
+    });
+    worker.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'CHUNK_READY') createChunkMesh(m.cx, m.cz, m.req, m.chunkResult);
+        else if (m.type === 'BIOME_RESULT') { lastBiome = m; biomePending = false; }
+    };
+    worker.onerror = (e) => console.error('[Worker]', e.message);
+
+    // Najpierw kafelek punktu zerowego (z niego liczona jest wysokość bazowa), potem kafelek pod graczem
+    const o = heightField.originTile, s = heightField.worldToTile(spawn.x, spawn.z);
+    const first = requestTile(o.tx, o.ty).promise;
+    return first.then(() => (s.tx === o.tx && s.ty === o.ty) ? null : requestTile(s.tx, s.ty).promise);
+}
+
+// --- Biom pod graczem (debug) ---
+let lastBiome = null;
+let biomePending = false;
+
+function gpsText() {
+    const i = spawn.info;
+    if (!i) return 'GPS: ...';
+    if (i.source === 'gps') return `GPS: start ${i.lat.toFixed(5)}, ${i.lon.toFixed(5)} (±${Math.round(i.accuracy)} m)`;
+    return `GPS: ${i.source === 'saved' ? 'ostatnia znana pozycja' : 'pozycja domyślna'} (${i.note})`;
+}
+
+function biomeText(px, pz) {
+    const tile = tiles.get(heightField.worldToTile(px, pz).tx + ',' + heightField.worldToTile(px, pz).ty);
+    const osm = !tile ? 'brak' : tile.osmState === 'ok' ? 'ok' : tile.osmState === 'failed' ? 'BŁĄD' : 'ładuje';
+    if (!lastBiome) return `biom: ...  | OSM: ${osm}`;
+    const b = lastBiome;
+    let s = `biom: ${biomeName(b.ground)}`;
+    if (b.water) s += ' | w wodzie';
+    else if (b.river) s += ' | w rzece/potoku';
+    if (b.road) s += ' | na drodze';
+    s += ` | stok: ${b.slopeDeg.toFixed(0)}° | OSM: ${osm}`;
+    const extra = b.all.filter(k => k !== b.ground && k !== 'water');
+    if (extra.length) s += ` | nakłada się: ${extra.map(k => biomeName(k)).join(', ')}`;
+    return s;
+}
+const debugEl = document.getElementById('debug-info');
+
+let scene, camera, renderer;
+let playerGroup;
+let cameraController, playerController, avatar;
+
+// key "cx,cz" -> { req: numer żądania, group: THREE.Group | null }
+const loadedChunks = new Map();
+let reqCounter = 0;
+let inflight = 0;
+
+// =====================================================================
+//  KAFELKI: teren (MapTiler) + OSM, pobierane razem, z ponawianiem
+// =====================================================================
+const tiles = new Map();        // "tx,ty" -> stan kafelka
+
+function requestTile(tx, ty) {
+    const key = `${tx},${ty}`;
+    let t = tiles.get(key);
+    if (!t) {
+        t = { tx, ty, state: 'idle', fails: 0, retryAt: 0, osmState: 'none', osmFails: 0, osmRetryAt: 0, promise: null };
+        tiles.set(key, t);
+    }
+    const now = performance.now();
+    if (t.state === 'idle' || (t.state === 'failed' && now >= t.retryAt)) {
+        loadTile(t);
+    } else if (t.state === 'ready' && t.osmState === 'failed' && now >= t.osmRetryAt) {
+        loadOsmOnly(t);
+    }
+    return t;
+}
+
+function loadTile(t) {
+    t.state = 'loading';
+    const terrainP = geoService.fetchTerrainTile(t.tx, t.ty, ZOOM);
+    // Błąd OSM nie blokuje terenu - tylko oznaczamy go do ponowienia
+    const osmP = geoService.fetchOsmForTile(t.tx, t.ty, ZOOM).then(el => ({ el }), () => ({ el: null }));
+
+    t.promise = Promise.all([terrainP, osmP]).then(([terrain, osm]) => {
+        heightField.addTile(t.tx, t.ty, terrain.heights, terrain.size);
+        const copy = terrain.heights.slice();
+        worker.postMessage(
+            { type: 'ADD_TERRAIN', tx: t.tx, ty: t.ty, size: terrain.size, heights: copy },
+            [copy.buffer]
+        );
+
+        if (osm.el) {
+            sendOsm(osm.el);
+            t.osmState = 'ok';
+        } else {
+            t.osmState = 'failed';
+            t.osmFails = 1;
+            t.osmRetryAt = performance.now() + 15000;
+        }
+        t.state = 'ready';
+    }).catch(err => {
+        t.fails++;
+        t.state = 'failed';
+        t.retryAt = performance.now() + Math.min(60000, 3000 * Math.pow(2, t.fails));
+        console.warn(`[Main] Kafelek ${t.tx},${t.ty} nieudany:`, err.message || err);
+    });
+    return t.promise;
+}
+
+function loadOsmOnly(t) {
+    t.osmState = 'loading';
+    geoService.fetchOsmForTile(t.tx, t.ty, ZOOM).then(el => {
+        sendOsm(el);
+        t.osmState = 'ok';
+        invalidateTileChunks(t);   // chunki wygenerowane bez dróg/budynków zostaną zrobione od nowa
+    }).catch(() => {
+        t.osmFails++;
+        t.osmState = 'failed';
+        t.osmRetryAt = performance.now() + Math.min(120000, 15000 * t.osmFails);
+    });
+}
+
+function sendOsm(elements) {
+    const parsed = osmParser.parse(elements);
+    console.log(`[Main] OSM: ${parsed.roads.length} dróg, ${parsed.buildings.length} budynków, ` +
+        `${parsed.waterways.length} cieków, ${parsed.areas.length} obszarów (woda/las).`);
+    worker.postMessage({
+        type: 'ADD_OSM',
+        roads: parsed.roads, buildings: parsed.buildings,
+        waterways: parsed.waterways, areas: parsed.areas
+    });
+}
+
+// Granice kafelka we współrzędnych świata
+function tileBoundsWorld(t) {
+    const b = geoService.tileBounds(t.tx, t.ty, ZOOM);
+    const nw = geoService.latlonToM(b.north, b.west);
+    const se = geoService.latlonToM(b.south, b.east);
+    return { x0: nw.x, z0: nw.z, x1: se.x, z1: se.z };
+}
+
+function invalidateTileChunks(t) {
+    const bw = tileBoundsWorld(t);
+    const m = 8;
+    for (const key of Array.from(loadedChunks.keys())) {
+        const [cx, cz] = key.split(',').map(Number);
+        const x0 = cx * CHUNK_SIZE, z0 = cz * CHUNK_SIZE;
+        if (x0 + CHUNK_SIZE >= bw.x0 - m && x0 <= bw.x1 + m && z0 + CHUNK_SIZE >= bw.z0 - m && z0 <= bw.z1 + m) {
+            removeChunk(key);
+        }
+    }
+}
+
+// Chunk można generować dopiero, gdy kafelki pod jego rogami (z marginesem) są gotowe
+function chunkTilesReady(cx, cz) {
+    if (heightField.base === null) return false;
+    const m = 4;
+    const x0 = cx * CHUNK_SIZE - m, x1 = cx * CHUNK_SIZE + CHUNK_SIZE + m;
+    const z0 = cz * CHUNK_SIZE - m, z1 = cz * CHUNK_SIZE + CHUNK_SIZE + m;
+    let ok = true;
+    for (const gx of [x0, x1]) {
+        for (const gz of [z0, z1]) {
+            const { tx, ty } = heightField.worldToTile(gx, gz);
+            if (requestTile(tx, ty).state !== 'ready') ok = false;
+        }
+    }
+    return ok;
+}
+
+// =====================================================================
+//  START: najpierw kafelek startowy, potem silnik
+// =====================================================================
+function initGame() {
+    debugEl.innerText = "Ładowanie świata...";
+
+    const container = document.getElementById('canvas-container');
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.FogExp2(0x87ceeb, 0.015);
+
+    camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer({ antialias: ANTIALIAS, powerPreference: "high-performance" });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(PIXEL_RATIO);
+    container.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(50, 100, 50);
+    scene.add(dirLight);
+
+    playerGroup = new THREE.Group();
+    avatar = Player.create();          // model ciała i animacje: player.js
+    playerGroup.add(avatar.root);
+    Gather.bind(avatar, playerGroup);
+    Inventory.bindAvatar(avatar);      // przedmioty z rąk (np. kamień) pojawiają się w dłoniach postaci
+    playerGroup.position.set(spawn.x, getTerrainHeight(spawn.x, spawn.z), spawn.z);   // realna pozycja GPS gracza
+    scene.add(playerGroup);
+
+    cameraController = new OrbitCameraController(camera, playerGroup.position, renderer.domElement, getTerrainHeight);
+    playerController = new PlayerController(playerGroup, cameraController, renderer.domElement);
+
+    animate();
+}
+
+// =====================================================================
+//  MATERIAŁY I GEOMETRIE
+// =====================================================================
+Ground.init();                       // ground.js: tekstury detalu i shader terenu
+const terrainMaterial = Ground.material;
+
+// Woda: półprzezroczysta, z delikatnie poruszającymi się falami i połyskiem (shader, z mgłą sceny)
+const waterMaterial = new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 } }]),
+    fog: true,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+        uniform float uTime;
+        varying vec3 vWorld;
+        #include <fog_pars_vertex>
+        void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            wp.y += sin(wp.x * 0.9 + uTime * 1.4) * sin(wp.z * 0.8 + uTime * 1.1) * 0.03;
+            vWorld = wp.xyz;
+            vec4 mvPosition = viewMatrix * wp;
+            gl_Position = projectionMatrix * mvPosition;
+            #include <fog_vertex>
+        }
+    `,
+    fragmentShader: `
+        uniform float uTime;
+        varying vec3 vWorld;
+        #include <fog_pars_fragment>
+        void main() {
+            float w1 = sin(vWorld.x * 1.7 + uTime * 1.3) * sin(vWorld.z * 1.9 - uTime * 1.1);
+            float w2 = sin(vWorld.x * 4.1 - uTime * 2.0 + vWorld.z * 3.3);
+            float s = 0.5 + 0.5 * (w1 * 0.7 + w2 * 0.3);
+            vec3 deep = vec3(0.14, 0.38, 0.58);
+            vec3 light = vec3(0.30, 0.58, 0.76);
+            vec3 col = mix(deep, light, s * 0.55);
+            col += vec3(0.5) * smoothstep(0.93, 1.0, s) * 0.35;      // połysk na grzbietach fal
+            gl_FragColor = vec4(col, 0.78);
+            #include <fog_fragment>
+        }
+    `
+});
+
+// Rośliny i budynki: materiały i geometrie tworzą ich własne moduły (plants.js, buildings.js)
+Plants.init();
+Buildings.init();
+Stones.init();
+Player.init();
+Auth.init();                       // auth.js: zapamiętane logowanie Google (zapis ekwipunku jest per konto)
+Inventory.init();
+Crafting.init();                   // crafting.js: menu wytwarzania (młotek)
+Gather.init();                     // gather.js: przycisk ataku, zamach kamieniem, zbieranie z drzew i krzaków
+
+// =====================================================================
+//  CHUNKI
+// =====================================================================
+function updateChunks() {
+    const px = playerGroup.position.x, pz = playerGroup.position.z;
+    const ccx = Math.floor(px / CHUNK_SIZE), ccz = Math.floor(pz / CHUNK_SIZE);
+
+    // Wyprzedzające pobieranie sąsiednich kafelków, gdy gracz zbliża się do krawędzi
+    for (const dx of [-PREFETCH, 0, PREFETCH]) {
+        for (const dz of [-PREFETCH, 0, PREFETCH]) {
+            const { tx, ty } = heightField.worldToTile(px + dx, pz + dz);
+            requestTile(tx, ty);
+        }
+    }
+
+    // Brakujące chunki, od najbliższych
+    const wanted = [];
+    for (let x = ccx - VIEW_RADIUS; x <= ccx + VIEW_RADIUS; x++) {
+        for (let z = ccz - VIEW_RADIUS; z <= ccz + VIEW_RADIUS; z++) {
+            if (!loadedChunks.has(`${x},${z}`)) {
+                wanted.push({ x, z, d: (x - ccx) * (x - ccx) + (z - ccz) * (z - ccz) });
+            }
+        }
+    }
+    wanted.sort((a, b) => a.d - b.d);
+
+    for (const w of wanted) {
+        if (inflight >= MAX_INFLIGHT) break;
+        if (!chunkTilesReady(w.x, w.z)) continue;
+        const req = ++reqCounter;
+        loadedChunks.set(`${w.x},${w.z}`, { req, group: null });
+        inflight++;
+        worker.postMessage({ type: 'GENERATE_CHUNK', cx: w.x, cz: w.z, req });
+    }
+
+    // Usuwanie odległych chunków (z zwolnieniem pamięci GPU)
+    for (const key of Array.from(loadedChunks.keys())) {
+        const [x, z] = key.split(',').map(Number);
+        if (Math.abs(x - ccx) > VIEW_RADIUS + 1 || Math.abs(z - ccz) > VIEW_RADIUS + 1) {
+            removeChunk(key);
+        }
+    }
+}
+
+function removeChunk(key) {
+    const st = loadedChunks.get(key);
+    if (st && st.group) {
+        scene.remove(st.group);
+        st.group.traverse(o => {
+            if (o.isInstancedMesh && o.dispose) o.dispose();
+            if (o.geometry && !o.userData.sharedGeometry) o.geometry.dispose();   // wspólna geometria drzewa zostaje
+        });
+    }
+    loadedChunks.delete(key);
+}
+
+function createChunkMesh(cx, cz, req, data) {
+    inflight = Math.max(0, inflight - 1);
+    const key = `${cx},${cz}`;
+    const st = loadedChunks.get(key);
+    if (!st || st.req !== req || st.group) return;   // wynik nieaktualny (chunk usunięty/odświeżony)
+
+    const group = new THREE.Group();
+    group.position.set(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE);
+
+    // 1. Teren
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(data.vertices, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+    geometry.setAttribute('aMat', new THREE.BufferAttribute(data.mats, 4));
+    geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
+    geometry.computeVertexNormals();
+    group.add(new THREE.Mesh(geometry, terrainMaterial));
+
+    // 1b. Woda: osobna, półprzezroczysta siatka
+    if (data.waterIndices && data.waterIndices.length > 0) {
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.BufferAttribute(data.waterVertices, 3));
+        wg.setIndex(new THREE.BufferAttribute(data.waterIndices, 1));
+        wg.computeVertexNormals();
+        const wm = new THREE.Mesh(wg, waterMaterial);
+        wm.renderOrder = 1;
+        group.add(wm);
+    }
+
+    // 2. Rośliny i budynki (algorytmy i wygląd: plants.js, buildings.js)
+    Plants.build(data, group, CHUNK_SIZE);
+    Buildings.build(data.buildings, group);
+    Stones.build(data.stones, group, CHUNK_SIZE);
+
+    scene.add(group);
+    st.group = group;
+}
+
+// =====================================================================
+//  PĘTLA GŁÓWNA
+// =====================================================================
+// Kamera tła w menu głównym (orbita wokół punktu startu)
+const MENU_CAM = {
+    radius: 38,      // [m] promień okręgu, po którym krąży kamera
+    height: 22,      // [m] wysokość nad gruntem gracza
+    lookAt: -2,      // [m] punkt, na który patrzy kamera (względem gracza; ujemny = poniżej gracza)
+    speed: 0.07      // [rad/s] prędkość obrotu (0.07 = pełny obrót ok. 90 s)
+};
+const clock = new THREE.Clock();
+let chunkTimer = 0;
+let debugTimer = 0;
+let fpsSmooth = 60;
+
+function animate() {
+    requestAnimationFrame(animate);
+
+    const delta = Math.min(clock.getDelta(), 0.1);
+
+    // MENU OTWARTE: świat żyje (chunki się ładują, wiatr, woda), a kamera powoli krąży wysoko nad terenem.
+    // Sterowanie postacią, ekwipunek i HUD są wtedy wyłączone.
+    if (Menu.isOpen) {
+        Ground.update(clock.elapsedTime);
+        Stones.update(playerGroup.position);
+        Plants.update(clock.elapsedTime, playerGroup.position);
+        waterMaterial.uniforms.uTime.value = clock.elapsedTime;
+
+        chunkTimer += delta;
+        if (chunkTimer > 0.25) { chunkTimer = 0; updateChunks(); }
+
+        const t = clock.elapsedTime * MENU_CAM.speed;
+        const px = playerGroup.position.x, pz = playerGroup.position.z;
+        const cx = px + Math.cos(t) * MENU_CAM.radius, cz = pz + Math.sin(t) * MENU_CAM.radius;
+        const ground = getTerrainHeight(cx, cz);
+        camera.position.set(cx, Math.max(ground + 6, playerGroup.position.y + MENU_CAM.height), cz);
+        camera.lookAt(px, playerGroup.position.y + MENU_CAM.lookAt, pz);   // patrzy w dół na okolicę startu
+
+        renderer.render(scene, camera);
+        return;
+    }
+
+    Ground.update(clock.elapsedTime);
+    Stones.update(playerGroup && playerGroup.position);
+    Plants.update(clock.elapsedTime, playerGroup && playerGroup.position);   // wiatr + uginanie trawy pod graczem
+    waterMaterial.uniforms.uTime.value = clock.elapsedTime;
+
+    playerController.update(delta, getTerrainHeight);
+    Plants.resolveCollision(playerGroup.position);   // pnie drzew i krzaki są twarde
+    avatar.update(delta, playerController.state);
+    Gather.update(delta);                            // zamach kamieniem nakładany na pozę postaci
+    Inventory.update(delta, playerGroup.position);   // podnoszenie kamieni; przy otwartym plecaku rysuje podgląd postaci
+    cameraController.update();
+
+    chunkTimer += delta;
+    if (chunkTimer > 0.25) {
+        chunkTimer = 0;
+        updateChunks();
+    }
+
+    if (delta > 0) fpsSmooth += (1 / delta - fpsSmooth) * 0.1;
+    debugTimer += delta;
+    if (debugTimer > 0.25) {
+        debugTimer = 0;
+        let loading = 0;
+        tiles.forEach(t => { if (t.state === 'loading') loading++; });
+        const s = geoService.stats;
+        const bx = playerGroup.position.x, bz = playerGroup.position.z;
+        if (!biomePending) {                       // jedno zapytanie naraz, żeby nie zasypać workera
+            biomePending = true;
+            worker.postMessage({ type: 'BIOME', x: bx, z: bz });
+        }
+        debugEl.innerText =
+            `FPS: ${Math.round(fpsSmooth)} | X:${playerGroup.position.x.toFixed(0)} Z:${playerGroup.position.z.toFixed(0)}` +
+            ` | wys: ${playerGroup.position.y.toFixed(1)} m | chunki: ${loadedChunks.size}` +
+            (loading ? ` | pobieranie: ${loading}` : '') +
+            `\n${biomeText(bx, bz)}` +
+            `\nrender: ${renderer.info.render.calls} wywołań, ${(renderer.info.render.triangles / 1000).toFixed(0)}k trójkątów` +
+            ` | px×${PIXEL_RATIO} AA:${ANTIALIAS ? 'tak' : 'nie'} zasięg:${VIEW_RADIUS}` +
+            `\n${gpsText()}` +
+            `\ncache[${s.db}] teren:${s.terrainCache} osm:${s.osmCache} | sieć teren:${s.terrainNet} osm:${s.osmNet}`;
+    }
+
+    if (!Inventory.isOpen && !Crafting.isOpen) renderer.render(scene, camera);   // przy otwartym plecaku świat jest zasłonięty, nie rysujemy go
+}
+
+window.addEventListener('resize', () => {
+    if (!camera || !renderer) return;
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// --- Uruchomienie ---
+// Menu (nakładka z przyciskami) i świat startują od razu: świat ładuje się w tle za menu,
+// a przycisk START odblokowuje się, gdy kafelek startowy jest gotowy.
+Menu.init(() => {
+    playerGroup.visible = true;       // koniec menu: postać z gry wraca na scenę, kamera przechodzi pod kontrolę gracza
+    console.log("Gra rozpoczęta!");
+});
+debugEl.innerText = "Ustalanie pozycji GPS...";
+Menu.setReady(false, 'Ustalanie pozycji GPS...');
+geoService.locate().then((loc) => {
+    Menu.setReady(false, 'Pobieranie mapy...');
+    debugEl.innerText = "Pobieranie mapy terenu i danych OSM...";
+    return startWorld(loc);
+}).then(() => {
+    initGame();
+    playerGroup.visible = false;      // w menu widać tylko krążący świat i postać z podglądu menu
+    Menu.setReady(true);
+});
