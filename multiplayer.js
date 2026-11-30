@@ -37,6 +37,7 @@ const Multiplayer = {
     init(scene, playerGroup, geo) {
         this._scene = scene; this._player = playerGroup; this._geo = geo;
         this._buildHud();
+        if (typeof Appearance !== 'undefined') Appearance.onChange(() => this.sendLook());
     },
 
     _buildHud() {
@@ -79,7 +80,7 @@ const Multiplayer = {
             const auth = { name: (typeof Auth !== 'undefined' && Auth.user && Auth.user.name) || 'Gracz' };
             if (typeof Auth !== 'undefined' && Auth._token) auth.token = Auth._token;
             const sock = this._socket = io(url, { auth, reconnection: true, reconnectionDelay: 2000, reconnectionDelayMax: 15000 });
-            sock.on('connect', () => { this.connected = true; this._refreshHud(); });
+            sock.on('connect', () => { this.connected = true; this._refreshHud(); this.sendLook(); });
             sock.on('disconnect', () => { this.connected = false; this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
             sock.on('connect_error', (e) => this._setHud(e && e.message === 'auth' ? 'Serwer odrzucił logowanie' : 'Łączenie z serwerem…'));
             sock.on('online', (n) => { this.online = n; this._refreshHud(); });
@@ -88,6 +89,11 @@ const Multiplayer = {
             sock.on('correct', (c) => this._onCorrect(c));
             sock.on('attack', (id) => { const r = this._remote.get(id); if (r) r.atk = 0; });
         }).catch(() => this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'));
+    },
+
+    // Wygląd własnej postaci (6 liczb) - przy połączeniu i po każdej zmianie w kreatorze
+    sendLook() {
+        if (this._socket && this.connected && typeof Appearance !== 'undefined') this._socket.emit('look', Appearance.encode(Appearance.current));
     },
 
     sendAttack() { if (this._socket && this.connected) this._socket.emit('attack'); },
@@ -117,6 +123,10 @@ const Multiplayer = {
             let r = this._remote.get(p.id);
             if (!r) r = this._addRemote(p, m);
             r.tx = m.x; r.tz = m.z; r.rot = Number.isFinite(p.rot) ? p.rot : r.rot; r.speed = p.speed || 0;
+            if (typeof Appearance !== 'undefined' && Array.isArray(p.lk)) {
+                const look = Appearance.decode(p.lk);
+                if (!r.look || !Appearance.same(r.look, look)) { r.look = look; Player.applyAppearance(r.avatar, look); }
+            }
             if (r.hl !== (p.hl || '') || r.hr !== (p.hr || '')) {      // zmiana przedmiotów w dłoniach
                 r.hl = p.hl || ''; r.hr = p.hr || '';
                 if (typeof Inventory !== 'undefined') Inventory._applyHeld(r.avatar, { handL: r.hl || null, handR: r.hr || null });
@@ -126,14 +136,14 @@ const Multiplayer = {
     },
 
     _addRemote(p, m) {
-        const avatar = Player.create();
+        const avatar = Player.create(typeof Appearance !== 'undefined' && Array.isArray(p.lk) ? Appearance.decode(p.lk) : undefined);
         const group = new THREE.Group();
         group.add(avatar.root);
         group.position.set(m.x, 0, m.z);
         const label = this._makeLabel(p.name || 'Gracz');
         group.add(label);
         this._scene.add(group);
-        const r = { avatar, group, label, tx: m.x, tz: m.z, rot: p.rot || 0, speed: 0, name: p.name, y: 0, atk: -1, hl: '', hr: '' };
+        const r = { avatar, group, label, tx: m.x, tz: m.z, rot: p.rot || 0, speed: 0, name: p.name, y: 0, atk: -1, hl: '', hr: '', look: (typeof Appearance !== 'undefined' && Array.isArray(p.lk)) ? Appearance.decode(p.lk) : null };
         this._remote.set(p.id, r);
         return r;
     },
@@ -156,6 +166,7 @@ const Multiplayer = {
         const r = this._remote.get(id);
         if (!r) return;
         this._scene.remove(r.group);
+        if (r.avatar.dispose) r.avatar.dispose();
         if (r.label.material.map) r.label.material.map.dispose();
         r.label.material.dispose();
         this._remote.delete(id);

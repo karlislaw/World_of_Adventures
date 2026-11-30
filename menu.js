@@ -47,6 +47,83 @@ const Menu = {
         else if (!logged && !this._statusIsErr) this.setStatus('');
     },
 
+    _startGame() {
+        this.close();
+        if (this._onStart) this._onStart();
+    },
+
+    // ---- Kreator postaci: zmiany widać od razu na obracanej postaci z menu ----
+    _openCreator(first) {
+        if (typeof Appearance === 'undefined') return;
+        this._cr = { draft: Object.assign({}, Appearance.current), first: !!first };
+        this._dom.container.classList.add('creating');
+        this._renderCreator();
+        this._applyDraft();
+    },
+
+    _closeCreator() {
+        this._cr = null;
+        this._dom.container.classList.remove('creating');
+    },
+
+    _applyDraft() {
+        if (this._previewAvatar && this._cr) Player.applyAppearance(this._previewAvatar, this._cr.draft);
+    },
+
+    _renderCreator() {
+        const el = this._dom.creator, cr = this._cr, d = cr.draft;
+        el.innerHTML = '';
+        const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+        el.appendChild(mk('div', 'cr-title', 'Twoja postać'));
+
+        // fryzura: strzałki + nazwa
+        el.appendChild(mk('div', 'cr-label', 'Fryzura'));
+        const pick = mk('div', 'cr-pick');
+        const prev = mk('button', '', '◀'), next = mk('button', '', '▶'), name = mk('span', '', Appearance.hairStyles[d.hair].name);
+        const step = (k) => { const n = Appearance.hairStyles.length; d.hair = (d.hair + k + n) % n; name.textContent = Appearance.hairStyles[d.hair].name; this._applyDraft(); };
+        prev.addEventListener('click', () => step(-1));
+        next.addEventListener('click', () => step(1));
+        pick.append(prev, name, next);
+        el.appendChild(pick);
+
+        // palety kolorów
+        const rows = [['hairColor', 'Kolor włosów', Appearance.palettes.hair], ['skin', 'Skóra', Appearance.palettes.skin],
+            ['shirt', 'Koszulka', Appearance.palettes.shirt], ['pants', 'Spodnie', Appearance.palettes.pants], ['shoes', 'Buty', Appearance.palettes.shoes]];
+        for (const [field, label, pal] of rows) {
+            el.appendChild(mk('div', 'cr-label', label));
+            const box = mk('div', 'cr-sw');
+            pal.forEach((hex, i) => {
+                const b = mk('button');
+                b.style.background = '#' + hex.toString(16).padStart(6, '0');
+                b.setAttribute('aria-label', label + ' ' + (i + 1));
+                if (d[field] === i) b.classList.add('on');
+                b.addEventListener('click', () => {
+                    d[field] = i;
+                    for (const sib of box.children) sib.classList.remove('on');
+                    b.classList.add('on');
+                    this._applyDraft();
+                });
+                box.appendChild(b);
+            });
+            el.appendChild(box);
+        }
+
+        const act = mk('div', 'cr-act');
+        const cancel = mk('button', '', cr.first ? 'Wróć' : 'Anuluj'), ok = mk('button', 'cr-ok', cr.first ? 'Zagraj' : 'Zapisz');
+        cancel.addEventListener('click', () => {
+            if (this._previewAvatar) Player.applyAppearance(this._previewAvatar, Appearance.current);   // cofnij podgląd
+            this._closeCreator();
+        });
+        ok.addEventListener('click', () => {
+            const first = cr.first;
+            Appearance.save(cr.draft);
+            this._closeCreator();
+            if (first) this._startGame();
+        });
+        act.append(cancel, ok);
+        el.appendChild(act);
+    },
+
     _onLoginClick() {
         if (typeof Auth === 'undefined') return;
         if (Auth.isLoggedIn) { this._statusIsErr = false; Auth.logout(); return; }
@@ -86,6 +163,7 @@ const Menu = {
             if (cv.parentNode) cv.parentNode.removeChild(cv);
             this._previewRenderer = null;
             this._previewScene = null;
+            if (this._previewAvatar && this._previewAvatar.dispose) this._previewAvatar.dispose();
             this._previewAvatar = null;
         }
     },
@@ -176,6 +254,26 @@ const Menu = {
                 pointer-events: none;
             }
 
+            /* Kreator postaci: zastępuje przyciski w lewej kolumnie */
+            .menu-creator { display: none; flex-direction: column; width: 100%; max-width: 260px; max-height: 100%; overflow-y: auto;
+                padding: 10px; box-sizing: border-box; border-radius: 10px; background: rgba(20,28,34,.72); border: 2px solid rgba(255,255,255,.25); touch-action: pan-y; }
+            #main-menu-overlay.creating .menu-creator { display: flex; }
+            #main-menu-overlay.creating .menu-logo, #main-menu-overlay.creating .menu-btn, #main-menu-overlay.creating .menu-status { display: none; }
+            .cr-title { font-weight: bold; font-size: 15px; margin-bottom: 6px; text-align: center; }
+            .cr-label { font-size: 12px; color: #9fb0c0; margin: 8px 0 4px; }
+            .cr-pick { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+            .cr-pick button, .cr-act button { border-radius: 8px; border: 2px solid rgba(255,255,255,.35); background: rgba(255,255,255,.1); color: #fff;
+                font-size: 15px; font-weight: bold; padding: 6px 12px; touch-action: manipulation; cursor: pointer; }
+            .cr-pick span { flex: 1; text-align: center; font-size: 14px; }
+            .cr-sw { display: flex; flex-wrap: wrap; gap: 6px; }
+            .cr-sw button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); padding: 0; touch-action: manipulation; cursor: pointer; }
+            .cr-sw button.on { border-color: #5fe08a; box-shadow: 0 0 8px rgba(95,224,138,.9); }
+            .cr-act { display: flex; gap: 8px; margin-top: 12px; position: sticky; bottom: -10px; padding: 6px 0 2px; background: rgba(20,28,34,.92); }
+            .cr-act button { flex: 1; text-transform: uppercase; font-size: 13px; }
+            .cr-act .cr-ok { border-color: #5fe08a; background: rgba(95,224,138,.2); }
+            @media (max-aspect-ratio: 1/1) { .menu-creator { max-width: none; max-height: 42vh; } #main-menu-overlay.creating .menu-left { padding: 8px; } }
+            @media (min-aspect-ratio: 1/1) and (max-height: 420px) { .menu-creator { padding: 6px; } .cr-label { margin: 4px 0 2px; } .cr-sw button { width: 24px; height: 24px; } .cr-act { margin-top: 6px; } }
+
             /* Niski ekran poziomy (np. okno przeglądarki z paskiem adresu): mniejsze odstępy, żeby przyciski się mieściły */
             @media (min-aspect-ratio: 1/1) and (max-height: 420px) {
                 .menu-left { padding: 10px; }
@@ -231,9 +329,11 @@ const Menu = {
             <div class="menu-left">
                 <div class="menu-logo">WORLD OF ADVENTURES</div>
                 <button class="menu-btn" id="btn-start">Start</button>
+                <button class="menu-btn" id="btn-character">Postać</button>
                 <button class="menu-btn" id="btn-login">Zaloguj</button>
                 <button class="menu-btn" id="btn-fullscreen">Pełny ekran</button>
                 <div class="menu-status" id="menu-status"></div>
+                <div class="menu-creator" id="menu-creator"></div>
             </div>
             <div class="menu-right" id="menu-avatar-view">
                 <div class="menu-hint">↔ Przeciągnij, aby obrócić postać</div>
@@ -244,9 +344,10 @@ const Menu = {
         // Obsługa przycisku START
         overlay.querySelector('#btn-start').addEventListener('click', () => {
             if (typeof Auth !== 'undefined' && !Auth.isLoggedIn) return;   // bramka: bez logowania gra nie startuje
-            this.close();
-            if (this._onStart) this._onStart();
+            if (typeof Appearance !== 'undefined' && !Appearance.hasSaved()) { this._openCreator(true); return; }   // pierwszy raz: najpierw kreator
+            this._startGame();
         });
+        overlay.querySelector('#btn-character').addEventListener('click', () => this._openCreator(false));
 
         overlay.querySelector('#btn-login').addEventListener('click', () => this._onLoginClick());
 
@@ -268,6 +369,8 @@ const Menu = {
             start: overlay.querySelector('#btn-start'),
             login: overlay.querySelector('#btn-login'),
             status: overlay.querySelector('#menu-status'),
+            character: overlay.querySelector('#btn-character'),
+            creator: overlay.querySelector('#menu-creator'),
             view: overlay.querySelector('#menu-avatar-view')
         };
 
@@ -299,7 +402,7 @@ const Menu = {
         this._previewCamera.lookAt(0, 0.95, 0);
 
         // Tworzenie instancji postaci do menu
-        this._previewAvatar = Player.create();
+        this._previewAvatar = Player.create(this._cr ? this._cr.draft : (typeof Appearance !== 'undefined' ? Appearance.current : undefined));
         this._previewScene.add(this._previewAvatar.root);
 
         // Pętla renderująca samą postać w menu

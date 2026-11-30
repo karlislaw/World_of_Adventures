@@ -237,7 +237,8 @@ function initGame() {
     scene.add(dirLight);
 
     playerGroup = new THREE.Group();
-    avatar = Player.create();          // model ciała i animacje: player.js
+    avatar = Player.create(Appearance.current);   // model ciała i animacje: player.js; wygląd z kreatora (appearance.js)
+    Appearance.onChange((a) => Player.applyAppearance(avatar, a));
     playerGroup.add(avatar.root);
     Gather.bind(avatar, playerGroup);
     Inventory.bindAvatar(avatar);      // przedmioty z rąk (np. kamień) pojawiają się w dłoniach postaci
@@ -299,7 +300,7 @@ Plants.init();
 Buildings.init();
 Stones.init();
 Player.init();
-Auth.init();                       // auth.js: zapamiętane logowanie Google (zapis ekwipunku jest per konto)
+Auth.init(); Appearance.init();                       // auth.js: zapamiętane logowanie Google (zapis ekwipunku jest per konto)
 Inventory.init();
 Crafting.init();                   // crafting.js: menu wytwarzania (młotek)
 Gather.init();                     // gather.js: przycisk ataku, zamach kamieniem, zbieranie z drzew i krzaków

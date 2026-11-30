@@ -369,13 +369,21 @@ const Player = {
     },
 
     // Składa postać z listy body(). Zwraca PlayerAvatar (root = Group ze stopami w y=0)
-    create() {
+    create(appearance) {
+        const app = (typeof Appearance !== 'undefined') ? Appearance.sanitize(appearance) : null;
+        // własne materiały tej postaci (kolory skóry, ubrań, butów, włosów); oczy i podkład pasm są wspólne
+        const mats = Object.assign({}, this._materials);
+        for (const key of ['skin', 'shirt', 'pants', 'shoes', 'hair']) {
+            mats[key] = new THREE.MeshStandardMaterial({ color: this.config.colors[key], roughness: 0.85, flatShading: !this.config.smooth });
+        }
         const root = new THREE.Group();
         root.scale.setScalar(this.config.scale);
         const parts = { root };
         let hair = null;
 
         for (const spec of this.body(this.config.dims)) {
+            if (spec.name === 'hairBase') this._hairBaseSpec = spec;                       // fryzurę składa _applyHair
+            if (spec.name === 'hairBase' || spec.name === 'hairStrands' || spec.name === 'hair') continue;
             for (const side of (spec.mirror ? ['L', 'R'] : [''])) {
                 const sign = side === 'R' ? -1 : 1;
                 const name = spec.name + side;
@@ -388,7 +396,7 @@ const Player = {
                 pivot.position.set(spec.at[0] * sign, spec.at[1], spec.at[2]);
 
                 if (spec.shape) {
-                    const mesh = new THREE.Mesh(this._geometry(spec), this._materials[spec.color]);
+                    const mesh = new THREE.Mesh(this._geometry(spec), mats[spec.color]);
                     const o = spec.offset || [0, 0, 0];
                     mesh.position.set(o[0] * sign, o[1], o[2]);
                     if (spec.scale) mesh.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
@@ -404,7 +412,50 @@ const Player = {
                 parts[name] = pivot;
             }
         }
-        return new PlayerAvatar(root, parts, { hair });
+        const av = new PlayerAvatar(root, parts, { hair });
+        av.mats = mats;
+        av.hairRoot = new THREE.Group();                               // środek głowy
+        av.hairRoot.position.set(0, this.config.dims.headR, 0);
+        parts.head.add(av.hairRoot);
+        av.hairStyle = -1;
+        if (app) this.applyAppearance(av, app);
+        return av;
+    },
+
+    // Ustawia wygląd istniejącej postaci (kolory + fryzura). Można wołać wielokrotnie (podgląd w kreatorze).
+    applyAppearance(av, appearance) {
+        if (!av || !av.mats || typeof Appearance === 'undefined') return;
+        const app = Appearance.sanitize(appearance);
+        const c = Appearance.colors(app);
+        for (const key of ['skin', 'shirt', 'pants', 'shoes', 'hair']) av.mats[key].color.set(c[key]);
+        let style = app.hair;
+        if (Appearance.hairStyles[style].strands && !this._strands()) style = Appearance.hairStyles.findIndex((h) => h.id === 'short');   // brak hair.js: zwykła krótka fryzura
+        if (av.hairStyle !== style) this._applyHair(av, style);
+    },
+
+    // Wymienia fryzurę: usuwa starą (i jej zasoby), składa nową z brył albo z pasm hair.js
+    _applyHair(av, style) {
+        const R = this.config.dims.headR;
+        for (let i = av.hairRoot.children.length - 1; i >= 0; i--) {
+            const ch = av.hairRoot.children[i];
+            av.hairRoot.remove(ch);
+            if (ch.userData.ownGeometry && ch.geometry && ch.geometry.dispose) ch.geometry.dispose();
+        }
+        if (av.hair && av.hair.material && av.hair.material.dispose) av.hair.material.dispose();
+        av.hair = null;
+        const def = Appearance.hairStyles[style];
+        if (def.strands) {
+            const base = new THREE.Mesh(this._geometry(this._hairBaseSpec), this._materials.hairBase);
+            const sp = this._hairBaseSpec;
+            if (sp.rotate) base.rotation.set(sp.rotate[0], sp.rotate[1], sp.rotate[2]);
+            av.hairRoot.add(base);
+            av.hair = Hair.create(R);
+            av.hair.mesh.userData.ownGeometry = true;
+            av.hairRoot.add(av.hair.mesh);
+        } else {
+            av.hairRoot.add(Appearance.buildHair(style, av.mats.hair));
+        }
+        av.hairStyle = style;
     }
 };
 
@@ -443,6 +494,16 @@ class AvatarPose {
 
 // Jedna postać: trzyma części, fazę chodu i wagi animacji
 class PlayerAvatar {
+    // Zwalnia zasoby tej postaci (własne materiały i pasma włosów); wołać po usunięciu jej ze sceny
+    dispose() {
+        if (this.hair) {
+            if (this.hair.mesh.geometry && this.hair.mesh.geometry.dispose) this.hair.mesh.geometry.dispose();
+            if (this.hair.material && this.hair.material.dispose) this.hair.material.dispose();
+            this.hair = null;
+        }
+        if (this.mats) for (const key of ['skin', 'shirt', 'pants', 'shoes', 'hair']) { if (this.mats[key].dispose) this.mats[key].dispose(); }
+    }
+
     constructor(root, parts, extras) {
         this.root = root;
         this.parts = parts;
