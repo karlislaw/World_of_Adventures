@@ -16,6 +16,10 @@ const Menu = {
         this._ensurePreview();
         document.body.classList.add('menu-open');   // chowa HUD (joystick, przyciski, debug), dopóki menu jest otwarte
         if (typeof Auth !== 'undefined') Auth.onChange(() => this._refresh());
+        // wygląd z konta (po zalogowaniu albo wczytaniu z serwera) od razu na postaci w menu
+        if (typeof Appearance !== 'undefined') Appearance.onChange((a) => {
+            if (this._previewAvatar && !this._cr) Player.applyAppearance(this._previewAvatar, a);
+        });
         this._refresh();
     },
 
@@ -42,6 +46,8 @@ const Menu = {
         st.textContent = !logged ? 'Zaloguj się, aby grać' : this._ready ? 'Start' : (this._label || 'Ładowanie świata...');
         lg.textContent = logged ? 'Wyloguj' : 'Zaloguj';
         lg.disabled = !!this._loggingIn;
+        this._dom.character.disabled = !logged;                               // kreator tylko dla zalogowanego
+        if (this._previewAvatar) this._previewAvatar.root.visible = logged;   // bez logowania żadnej postaci nie pokazujemy
         if (this._loggingIn) lg.textContent = 'Logowanie...';
         if (logged && !this._statusIsErr) this.setStatus('Zalogowano: ' + Auth.user.name);
         else if (!logged && !this._statusIsErr) this.setStatus('');
@@ -484,6 +490,7 @@ const Menu = {
         // Tworzenie instancji postaci do menu
         this._previewAvatar = Player.create(this._cr ? this._cr.draft : (typeof Appearance !== 'undefined' ? Appearance.current : undefined));
         this._previewScene.add(this._previewAvatar.root);
+        this._previewAvatar.root.visible = typeof Auth === 'undefined' || Auth.isLoggedIn;   // bez logowania żadnej postaci nie pokazujemy
 
         // Pętla renderująca samą postać w menu
         const animatePreview = () => {

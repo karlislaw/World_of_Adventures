@@ -122,6 +122,7 @@ const Inventory = {
         this._buildDom();
         this._render();
         if (typeof Auth !== 'undefined') Auth.onChange(() => this.onAccountChange());
+        if (typeof Appearance !== 'undefined') Appearance.onChange((a) => { if (this._previewAvatar) Player.applyAppearance(this._previewAvatar, a); });
     },
 
     // Klucz zapisu przypisany do konta Google (bez logowania: 'guest'); ekwipunek każdego gracza jest osobny
@@ -470,7 +471,7 @@ const Inventory = {
         this._previewCamera.lookAt(0, P.targetY, 0);
 
         // postać stoi przodem do kamery (patrzy w +Z) i gra animację spoczynku (idle: oddech, kołysanie, rozglądanie się)
-        const av = Player.create();
+        const av = Player.create(typeof Appearance !== 'undefined' ? Appearance.current : undefined);   // wygląd gracza z kreatora
         this._previewScene.add(av.root);
         this._previewAvatar = av;
         this._applyHeld(av);
