@@ -1,8 +1,10 @@
 // =====================================================================
 //  APPEARANCE - wygląd postaci: dane + fryzury z brył + zapis na koncie
 //
-//  Wygląd to 6 liczb (numery z gotowych palet), nie dowolne kolory:
+//  Wygląd to 6 liczb:
 //    { hair, hairColor, skin, shirt, pants, shoes }
+//    hair, skin           - numer z listy (fryzura, odcień skóry)
+//    hairColor, shirt, pants, shoes - dowolny kolor jako liczba RGB 0..0xFFFFFF (pełna paleta w kreatorze)
 //  Dzięki temu zapis ma kilkadziesiąt bajtów, serwer łatwo go sprawdza, a inni gracze dostają go w kilku bajtach.
 //
 //  Fryzura to lista brył w układzie środka głowy (+Y góra, +Z przód, promień głowy 0.20 m):
@@ -16,6 +18,10 @@
 // =====================================================================
 const Appearance = {
 
+    // Pola z dowolnym kolorem (RGB) oraz pola z numerem z listy
+    COLOR_FIELDS: ['hairColor', 'shirt', 'pants', 'shoes'],
+
+    // Gotowe kolory do szybkiego wyboru w kreatorze (pełna paleta jest obok); skóra wybiera się tylko z listy
     palettes: {
         skin:  [0xf3d2b8, 0xe0ac86, 0xc68642, 0x9b6a43, 0x6d4630, 0x4a2f22],
         hair:  [0x2a1c14, 0x5b3a22, 0xb88a4a, 0xe8d28a, 0xb8321e, 0x8a8f99],
@@ -79,24 +85,42 @@ const Appearance = {
         return this;
     },
 
-    defaults() { return { hair: 0, hairColor: 0, skin: 1, shirt: 0, pants: 0, shoes: 0 }; },
+    defaults() { return { hair: 0, hairColor: 0x2a1c14, skin: 1, shirt: 0x2f9e6b, pants: 0x34495e, shoes: 0x222222 }; },
 
-    // ile wariantów ma dane pole
-    sizeOf(field) {
-        if (field === 'hair') return this.hairStyles.length;
-        const pal = field === 'hairColor' ? this.palettes.hair : this.palettes[field];
-        return pal.length;
-    },
+    // ile wariantów ma pole z numerem z listy (hair, skin)
+    sizeOf(field) { return field === 'hair' ? this.hairStyles.length : this.palettes.skin.length; },
 
     // Zwraca poprawny wygląd z dowolnego wejścia (złe/brakujące pola -> domyślne)
     sanitize(a) {
         const d = this.defaults(), out = {};
         for (const f of this.FIELDS) {
             const v = a && Number.isInteger(a[f]) ? a[f] : d[f];
-            out[f] = v >= 0 && v < this.sizeOf(f) ? v : d[f];
+            const max = this.COLOR_FIELDS.indexOf(f) >= 0 ? 0xffffff : this.sizeOf(f) - 1;
+            out[f] = v >= 0 && v <= max ? v : d[f];
         }
         return out;
     },
+
+    // --- przeliczanie kolorów dla suwaków (H 0..360, S i V 0..1) ---
+    hexToHsv(hex) {
+        const r = ((hex >> 16) & 255) / 255, g = ((hex >> 8) & 255) / 255, b = (hex & 255) / 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+        let h = 0;
+        if (d > 0) {
+            if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+            h *= 60; if (h < 0) h += 360;
+        }
+        return { h, s: mx === 0 ? 0 : d / mx, v: mx };
+    },
+    hsvToHex(h, s, v) {
+        const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+        let r = 0, g = 0, b = 0;
+        if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; } else if (h < 180) { g = c; b = x; }
+        else if (h < 240) { g = x; b = c; } else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+        const to = (u) => Math.round((u + m) * 255);
+        return (to(r) << 16) | (to(g) << 8) | to(b);
+    },
+    css(hex) { return '#' + hex.toString(16).padStart(6, '0'); },
 
     // krótki zapis do wysyłania innym graczom: [6 liczb]
     encode(a) { a = this.sanitize(a); return this.FIELDS.map((f) => a[f]); },
@@ -117,13 +141,20 @@ const Appearance = {
     load() {
         try {
             const raw = localStorage.getItem(this._key());
-            if (raw) return this.sanitize(JSON.parse(raw));
+            if (raw) {
+                const o = JSON.parse(raw);
+                if (!o.v) {         // starszy zapis (v1): kolory były numerami z palet, zamieniamy na kolory RGB
+                    const p = this.palettes;
+                    o.hairColor = p.hair[o.hairColor]; o.shirt = p.shirt[o.shirt]; o.pants = p.pants[o.pants]; o.shoes = p.shoes[o.shoes];
+                }
+                return this.sanitize(o);
+            }
         } catch (e) {}
         return this.defaults();
     },
     save(a) {
         this.current = this.sanitize(a);
-        try { localStorage.setItem(this._key(), JSON.stringify(this.current)); } catch (e) {}
+        try { localStorage.setItem(this._key(), JSON.stringify(Object.assign({ v: 2 }, this.current))); } catch (e) {}
         this._emit();
         return this.current;
     },
@@ -132,10 +163,7 @@ const Appearance = {
 
     colors(a) {
         a = this.sanitize(a);
-        return {
-            skin: this.palettes.skin[a.skin], shirt: this.palettes.shirt[a.shirt], pants: this.palettes.pants[a.pants],
-            shoes: this.palettes.shoes[a.shoes], hair: this.palettes.hair[a.hairColor]
-        };
+        return { skin: this.palettes.skin[a.skin], shirt: a.shirt, pants: a.pants, shoes: a.shoes, hair: a.hairColor };
     },
 
     // ---- THREE ----

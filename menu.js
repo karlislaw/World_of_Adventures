@@ -70,6 +70,61 @@ const Menu = {
         if (this._previewAvatar && this._cr) Player.applyAppearance(this._previewAvatar, this._cr.draft);
     },
 
+    // Jeden wiersz koloru: gotowe kolory, przycisk pełnej palety i (po kliknięciu) trzy suwaki
+    _colorRow(el, mk, d, field, label, pal) {
+        el.appendChild(mk('div', 'cr-label', label));
+        const box = mk('div', 'cr-sw');
+        const mark = () => {
+            let hit = false;
+            pal.forEach((hex, i) => { const on = d[field] === hex; box.children[i].classList.toggle('on', on); hit = hit || on; });
+            custom.classList.toggle('on', !hit);
+        };
+        pal.forEach((hex) => {
+            const b = mk('button');
+            b.style.background = Appearance.css(hex);
+            b.setAttribute('aria-label', label);
+            b.addEventListener('click', () => { d[field] = hex; setSliders(); mark(); this._applyDraft(); });
+            box.appendChild(b);
+        });
+        const custom = mk('button', 'cr-rainbow');
+        custom.setAttribute('aria-label', label + ': pełna paleta');
+        box.appendChild(custom);
+        el.appendChild(box);
+
+        const panel = mk('div', 'cr-hsv');
+        panel.style.display = 'none';
+        const sliders = {};
+        const bg = () => {
+            const h = Appearance.hexToHsv(d[field]).h;
+            const full = Appearance.css(Appearance.hsvToHex(h, 1, 1));
+            sliders.s.style.background = 'linear-gradient(90deg,#fff,' + full + ')';
+            sliders.v.style.background = 'linear-gradient(90deg,#000,' + full + ')';
+        };
+        const setSliders = () => {
+            const c = Appearance.hexToHsv(d[field]);
+            sliders.h.value = Math.round(c.h); sliders.s.value = Math.round(c.s * 100); sliders.v.value = Math.round(c.v * 100);
+            bg();
+        };
+        const onSlide = () => {
+            d[field] = Appearance.hsvToHex(+sliders.h.value, sliders.s.value / 100, sliders.v.value / 100);
+            bg(); mark(); this._applyDraft();
+        };
+        for (const [k, max] of [['h', 360], ['s', 100], ['v', 100]]) {
+            const r = mk('input', 'cr-range cr-range-' + k);
+            r.type = 'range'; r.min = 0; r.max = max; r.step = 1;
+            r.addEventListener('input', onSlide);
+            sliders[k] = r;
+            panel.appendChild(r);
+        }
+        el.appendChild(panel);
+        custom.addEventListener('click', () => {
+            panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+            setSliders();
+        });
+        setSliders();
+        mark();
+    },
+
     _renderCreator() {
         const el = this._dom.creator, cr = this._cr, d = cr.draft;
         el.innerHTML = '';
@@ -86,27 +141,28 @@ const Menu = {
         pick.append(prev, name, next);
         el.appendChild(pick);
 
-        // palety kolorów
-        const rows = [['hairColor', 'Kolor włosów', Appearance.palettes.hair], ['skin', 'Skóra', Appearance.palettes.skin],
-            ['shirt', 'Koszulka', Appearance.palettes.shirt], ['pants', 'Spodnie', Appearance.palettes.pants], ['shoes', 'Buty', Appearance.palettes.shoes]];
-        for (const [field, label, pal] of rows) {
-            el.appendChild(mk('div', 'cr-label', label));
-            const box = mk('div', 'cr-sw');
-            pal.forEach((hex, i) => {
-                const b = mk('button');
-                b.style.background = '#' + hex.toString(16).padStart(6, '0');
-                b.setAttribute('aria-label', label + ' ' + (i + 1));
-                if (d[field] === i) b.classList.add('on');
-                b.addEventListener('click', () => {
-                    d[field] = i;
-                    for (const sib of box.children) sib.classList.remove('on');
-                    b.classList.add('on');
-                    this._applyDraft();
-                });
-                box.appendChild(b);
+        // skóra: odcienie z listy
+        el.appendChild(mk('div', 'cr-label', 'Skóra'));
+        const skinBox = mk('div', 'cr-sw');
+        Appearance.palettes.skin.forEach((hex, i) => {
+            const b = mk('button');
+            b.style.background = Appearance.css(hex);
+            b.setAttribute('aria-label', 'Skóra ' + (i + 1));
+            if (d.skin === i) b.classList.add('on');
+            b.addEventListener('click', () => {
+                d.skin = i;
+                for (const sib of skinBox.children) sib.classList.remove('on');
+                b.classList.add('on');
+                this._applyDraft();
             });
-            el.appendChild(box);
-        }
+            skinBox.appendChild(b);
+        });
+        el.appendChild(skinBox);
+
+        // włosy, koszulka, spodnie, buty: gotowe kolory + pełna paleta (suwaki barwa / nasycenie / jasność)
+        const rows = [['hairColor', 'Kolor włosów', Appearance.palettes.hair], ['shirt', 'Koszulka', Appearance.palettes.shirt],
+            ['pants', 'Spodnie', Appearance.palettes.pants], ['shoes', 'Buty', Appearance.palettes.shoes]];
+        for (const [field, label, pal] of rows) this._colorRow(el, mk, d, field, label, pal);
 
         const act = mk('div', 'cr-act');
         const cancel = mk('button', '', cr.first ? 'Wróć' : 'Anuluj'), ok = mk('button', 'cr-ok', cr.first ? 'Zagraj' : 'Zapisz');
@@ -268,10 +324,17 @@ const Menu = {
             .cr-sw { display: flex; flex-wrap: wrap; gap: 6px; }
             .cr-sw button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); padding: 0; touch-action: manipulation; cursor: pointer; }
             .cr-sw button.on { border-color: #5fe08a; box-shadow: 0 0 8px rgba(95,224,138,.9); }
+            .cr-sw button.cr-rainbow { background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+            .cr-hsv { margin-top: 6px; }
+            .cr-range { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 16px; margin: 8px 0; border-radius: 8px;
+                border: 1px solid rgba(255,255,255,.35); outline: none; touch-action: pan-y; }
+            .cr-range::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 2px solid #333; }
+            .cr-range::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 2px solid #333; }
+            .cr-range-h { background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
             .cr-act { display: flex; gap: 8px; margin-top: 12px; position: sticky; bottom: -10px; padding: 6px 0 2px; background: rgba(20,28,34,.92); }
             .cr-act button { flex: 1; text-transform: uppercase; font-size: 13px; }
             .cr-act .cr-ok { border-color: #5fe08a; background: rgba(95,224,138,.2); }
-            @media (max-aspect-ratio: 1/1) { .menu-creator { max-width: none; max-height: 42vh; } #main-menu-overlay.creating .menu-left { padding: 8px; } }
+            @media (max-aspect-ratio: 1/1) { .menu-creator { max-width: none; max-height: 55vh; } #main-menu-overlay.creating .menu-left { padding: 8px; } }
             @media (min-aspect-ratio: 1/1) and (max-height: 420px) { .menu-creator { padding: 6px; } .cr-label { margin: 4px 0 2px; } .cr-sw button { width: 24px; height: 24px; } .cr-act { margin-top: 6px; } }
 
             /* Niski ekran poziomy (np. okno przeglądarki z paskiem adresu): mniejsze odstępy, żeby przyciski się mieściły */
