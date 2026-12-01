@@ -19,6 +19,8 @@ const Multiplayer = {
     },
 
     connected: false,
+    cloudReady: false,            // true po wczytaniu profilu z serwera: wtedy zmiany ekwipunku i wyglądu trafiają na konto
+    _profileWaiters: [],
     online: 0,
     _socket: null,
     _remote: new Map(),           // id -> { avatar, group, label, tx, tz, rot, speed, name }
@@ -37,7 +39,8 @@ const Multiplayer = {
     init(scene, playerGroup, geo) {
         this._scene = scene; this._player = playerGroup; this._geo = geo;
         this._buildHud();
-        if (typeof Appearance !== 'undefined') Appearance.onChange(() => this.sendLook());
+        if (typeof Appearance !== 'undefined') Appearance.onChange(() => { if (!Appearance._fromServer) this.sendLook(); });
+        if (typeof Auth !== 'undefined') Auth.onChange((u) => { if (!u) this.disconnect(); });   // wylogowanie = koniec sesji na serwerze
     },
 
     _buildHud() {
@@ -69,27 +72,68 @@ const Multiplayer = {
         return this._scriptPromise;
     },
 
-    // Wołać po kliknięciu START
+    // Wołać po kliknięciu START (gest użytkownika jest potrzebny do odnowienia tokenu Google)
     connect() {
         const url = this.serverUrl();
-        if (!url || this._socket || !this._scene) return;
+        if (!url || this._socket || this._connecting || !this._scene) return;
+        this._connecting = true;
         this._setHud('Łączenie z serwerem… (pierwsze uruchomienie może potrwać ok. minuty)');
+        const tokenP = (typeof Auth !== 'undefined') ? Auth.refreshToken() : Promise.resolve(null);   // start okienka od razu, w trakcie kliknięcia
         const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), this.config.loadTimeoutMs));
-        Promise.race([this._loadClient(url), timeout]).then(() => {
+        Promise.race([Promise.all([this._loadClient(url), tokenP]), timeout]).then(() => {
+            this._connecting = false;
             if (this._socket) return;
-            const auth = { name: (typeof Auth !== 'undefined' && Auth.user && Auth.user.name) || 'Gracz' };
-            if (typeof Auth !== 'undefined' && Auth._token) auth.token = Auth._token;
-            const sock = this._socket = io(url, { auth, reconnection: true, reconnectionDelay: 2000, reconnectionDelayMax: 15000 });
-            sock.on('connect', () => { this.connected = true; this._refreshHud(); this.sendLook(); });
-            sock.on('disconnect', () => { this.connected = false; this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
-            sock.on('connect_error', (e) => this._setHud(e && e.message === 'auth' ? 'Serwer odrzucił logowanie' : 'Łączenie z serwerem…'));
+            const sock = this._socket = io(url, {
+                // dane logowania są pobierane przy każdym (ponownym) połączeniu, żeby wysłać aktualny token
+                auth: (cb) => cb({
+                    name: (typeof Auth !== 'undefined' && Auth.user && Auth.user.name) || 'Gracz',
+                    token: (typeof Auth !== 'undefined' && Auth.token()) || undefined
+                }),
+                reconnection: true, reconnectionDelay: 2000, reconnectionDelayMax: 15000
+            });
+            sock.on('connect', () => { this.connected = true; this._refreshHud(); });
+            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
+            sock.on('connect_error', (e) => {
+                if (e && e.message === 'auth') { this._setHud('Serwer odrzucił logowanie (uruchom grę ponownie)'); this._resolveProfile(); }
+                else this._setHud('Łączenie z serwerem…');
+            });
             sock.on('online', (n) => { this.online = n; this._refreshHud(); });
             sock.on('players', (list) => this._onPlayers(list));
             sock.on('left', (id) => this._removeRemote(id));
             sock.on('correct', (c) => this._onCorrect(c));
             sock.on('attack', (id) => { const r = this._remote.get(id); if (r) r.atk = 0; });
-        }).catch(() => this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'));
+            sock.on('profile', (p) => this._onProfile(p));
+        }).catch(() => { this._connecting = false; this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'); this._resolveProfile(); });
     },
+
+    // Profil z konta (wygląd + ekwipunek zapisane w bazie). Zapis na serwerze ma pierwszeństwo przed lokalnym.
+    _onProfile(p) {
+        p = p || {};
+        this.cloudReady = p.db !== false;
+        if (this.cloudReady) {
+            if (p.saved) {
+                if (Array.isArray(p.look) && typeof Appearance !== 'undefined') Appearance.setFromServer(p.look);
+                if (p.inv && typeof Inventory !== 'undefined') Inventory.importData(p.inv);
+            } else {        // nowe konto na serwerze: wysyłamy to, co jest lokalnie
+                if (typeof Inventory !== 'undefined') this.sendInventory(Inventory.exportData());
+            }
+        }
+        // Wygląd dla innych graczy: gdy zapis z konta istniał, serwer zna go sam; w pozostałych przypadkach wysyłamy lokalny
+        if (!p.saved && typeof Appearance !== 'undefined' && Appearance.hasSaved()) this.sendLook();
+        this._resolveProfile();
+    },
+
+    // Obietnica rozwiązywana po otrzymaniu profilu (albo po błędzie / czasie): menu czeka na nią przed kreatorem postaci
+    whenProfile(timeoutMs) {
+        if (!this.serverUrl()) return Promise.resolve();
+        return new Promise((resolve) => {
+            const t = setTimeout(resolve, timeoutMs || 75000);
+            this._profileWaiters.push(() => { clearTimeout(t); resolve(); });
+        });
+    },
+    _resolveProfile() { const w = this._profileWaiters; this._profileWaiters = []; for (const f of w) f(); },
+
+    sendInventory(data) { if (this._socket && this.connected) this._socket.emit('inv', data); },
 
     // Wygląd własnej postaci (6 liczb) - przy połączeniu i po każdej zmianie w kreatorze
     sendLook() {
@@ -101,6 +145,8 @@ const Multiplayer = {
     disconnect() {
         if (this._socket) { try { this._socket.disconnect(); } catch (e) {} this._socket = null; }
         this.connected = false;
+        this.cloudReady = false;
+        this._connecting = false;
         this._clearRemote();
         this._setHud('');
     },

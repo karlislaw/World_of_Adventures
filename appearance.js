@@ -158,6 +158,11 @@ const Appearance = {
         this._emit();
         return this.current;
     },
+    // Wygląd przyszły z serwera (zapis na koncie): zapisujemy lokalnie bez odsyłania go z powrotem
+    setFromServer(arr) {
+        this._fromServer = true;
+        try { this.save(this.decode(arr)); } finally { this._fromServer = false; }
+    },
     onChange(fn) { this._listeners.push(fn); },
     _emit() { for (const fn of this._listeners) { try { fn(this.current); } catch (e) { console.error(e); } } },
 

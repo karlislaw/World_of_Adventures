@@ -38,7 +38,7 @@ const Menu = {
         if (!this._dom) return;
         const logged = typeof Auth !== 'undefined' && Auth.isLoggedIn;
         const st = this._dom.start, lg = this._dom.login;
-        st.disabled = !(this._ready && logged);
+        st.disabled = !(this._ready && logged) || !!this._waiting;
         st.textContent = !logged ? 'Zaloguj się, aby grać' : this._ready ? 'Start' : (this._label || 'Ładowanie świata...');
         lg.textContent = logged ? 'Wyloguj' : 'Zaloguj';
         lg.disabled = !!this._loggingIn;
@@ -407,8 +407,25 @@ const Menu = {
         // Obsługa przycisku START
         overlay.querySelector('#btn-start').addEventListener('click', () => {
             if (typeof Auth !== 'undefined' && !Auth.isLoggedIn) return;   // bramka: bez logowania gra nie startuje
-            if (typeof Appearance !== 'undefined' && !Appearance.hasSaved()) { this._openCreator(true); return; }   // pierwszy raz: najpierw kreator
-            this._startGame();
+            const go = () => {
+                if (typeof Appearance !== 'undefined' && !Appearance.hasSaved()) this._openCreator(true);   // pierwszy raz: najpierw kreator
+                else this._startGame();
+            };
+            if (typeof Multiplayer !== 'undefined' && Multiplayer.serverUrl() && !Multiplayer.cloudReady) {
+                // najpierw wczytujemy zapis postaci z konta (serwer może się budzić nawet minutę)
+                this._waiting = true;
+                this._dom.start.disabled = true;
+                this.setStatus('Łączenie z serwerem… pierwsze uruchomienie może potrwać około minuty');
+                Multiplayer.connect();
+                Multiplayer.whenProfile(75000).then(() => {
+                    this._waiting = false;
+                    this.setStatus('');
+                    this._refresh();
+                    go();
+                });
+                return;
+            }
+            go();
         });
         overlay.querySelector('#btn-character').addEventListener('click', () => this._openCreator(false));
 

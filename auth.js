@@ -25,6 +25,8 @@ const Auth = {
 
     user: null,              // { sub, name, email, picture, at } po zalogowaniu
     _token: null,            // ostatni access token (tylko w pamięci, nie zapisujemy go)
+    _tokenExp: 0,            // do kiedy token jest ważny [ms]
+    _tokenPromise: null,
     _tokenClient: null,
     _listeners: [],
 
@@ -33,6 +35,7 @@ const Auth = {
             const u = JSON.parse(localStorage.getItem(this.config.storeKey));
             if (u && u.sub) this.user = u;
         } catch (e) {}
+        if (this.user && this.clientId()) this._loadGsi().catch(() => {});   // biblioteka gotowa przed kliknięciem START (okno musi otworzyć się od razu po kliknięciu)
         return this;
     },
 
@@ -82,6 +85,7 @@ const Auth = {
                         return fail(resp && resp.error === 'access_denied' ? 'Odmówiono zgody na logowanie' : 'Logowanie nieudane' + (resp && resp.error ? ' (' + resp.error + ')' : ''));
                     }
                     this._token = resp.access_token;
+                    this._tokenExp = Date.now() + ((resp.expires_in || 3600) - 60) * 1000;
                     this._fetchProfile(resp.access_token).then((u) => { clearTimeout(timer); resolve(u); }, (e) => fail(e.message));
                 },
                 error_callback: (err) => {
@@ -91,6 +95,42 @@ const Auth = {
             });
             this._tokenClient.requestAccessToken({ prompt: this.user ? '' : 'select_account' });
         }));
+    },
+
+    // Ważny token albo null (po przeładowaniu strony tokenu nie ma - trzeba go odnowić: refreshToken)
+    token() { return this._token && Date.now() < this._tokenExp ? this._token : null; },
+
+    // Odnawia token po cichu (Google nie pyta ponownie o zgodę). Wołać z kliknięcia (np. START), bo przeglądarka
+    // może blokować okienko otwierane bez gestu. Zawsze się kończy: zwraca token albo null (bez wyjątku).
+    refreshToken() {
+        const t = this.token();
+        if (t || !this.user) return Promise.resolve(t);
+        if (this._tokenPromise) return this._tokenPromise;
+        const clientId = this.clientId();
+        if (!clientId || !(window.google && google.accounts && google.accounts.oauth2)) {
+            // biblioteka jeszcze się nie wczytała: spróbujemy po jej wczytaniu (okienko może się nie otworzyć)
+            this._tokenPromise = this._loadGsi().then(() => { this._tokenPromise = null; return this.refreshToken(); }, () => { this._tokenPromise = null; return null; });
+            return this._tokenPromise;
+        }
+        this._tokenPromise = new Promise((resolve) => {
+            const timer = setTimeout(() => { this._tokenPromise = null; resolve(null); }, 20000);
+            const done = (tok) => { clearTimeout(timer); this._tokenPromise = null; resolve(tok); };
+            const tc = google.accounts.oauth2.initTokenClient({
+                client_id: clientId,
+                scope: this.config.scope,
+                hint: this.user.email || undefined,
+                callback: (resp) => {
+                    if (resp && resp.access_token) {
+                        this._token = resp.access_token;
+                        this._tokenExp = Date.now() + ((resp.expires_in || 3600) - 60) * 1000;
+                        done(this._token);
+                    } else done(null);
+                },
+                error_callback: () => done(null)
+            });
+            tc.requestAccessToken({ prompt: '' });
+        });
+        return this._tokenPromise;
     },
 
     _fetchProfile(token) {

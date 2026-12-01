@@ -395,13 +395,18 @@ const Inventory = {
     // =================================================================
     //  ZAPIS
     // =================================================================
+    // Stan do zapisu (lokalnie i w bazie na serwerze)
+    exportData() {
+        return {
+            v: 1, grid: this.grid, equip: this.equip,
+            collected: typeof Stones !== 'undefined' ? Array.from(Stones.collected) : []
+        };
+    },
+
     _save() {
-        try {
-            localStorage.setItem(this._activeKey, JSON.stringify({
-                v: 1, grid: this.grid, equip: this.equip,
-                collected: typeof Stones !== 'undefined' ? Array.from(Stones.collected) : []
-            }));
-        } catch (e) { /* tryb prywatny / brak miejsca: gramy bez zapisu */ }
+        const data = this.exportData();
+        try { localStorage.setItem(this._activeKey, JSON.stringify(data)); } catch (e) { /* tryb prywatny / brak miejsca: gramy bez zapisu */ }
+        if (typeof Multiplayer !== 'undefined' && Multiplayer.cloudReady) Multiplayer.sendInventory(data);   // kopia na koncie (serwer)
     },
 
     _load() {
@@ -414,6 +419,10 @@ const Inventory = {
                 if (old) { d = JSON.parse(old); localStorage.setItem(this._activeKey, old); localStorage.removeItem(this.config.saveKey); }
             }
         } catch (e) { d = null; }
+        this._applyData(d);
+    },
+
+    _applyData(d) {
         if (!d || d.v !== 1) return;
         const ok = (c) => c && this.items[c.id] && c.count > 0;
         if (Array.isArray(d.grid)) {
@@ -424,6 +433,17 @@ const Inventory = {
             this.equip[s.id] = id && this._allowed(id, s.id) ? id : null;
         }
         if (Array.isArray(d.collected) && typeof Stones !== 'undefined') Stones.collected = new Set(d.collected);
+    },
+
+    // Ekwipunek z serwera (zapis na koncie) zastępuje lokalny; wołane po wczytaniu profilu
+    importData(d) {
+        this.grid.fill(null);
+        for (const s of this.slots) this.equip[s.id] = null;
+        this._applyData(d);
+        try { localStorage.setItem(this._activeKey, JSON.stringify(this.exportData())); } catch (e) {}
+        for (const a of this._avatars) this._applyHeld(a);
+        if (this._previewAvatar) this._applyHeld(this._previewAvatar);
+        this._render();
     },
 
     // =================================================================
