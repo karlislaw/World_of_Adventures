@@ -23,8 +23,24 @@ class GeoService {
         this.stats = { terrainCache: 0, terrainNet: 0, osmCache: 0, osmNet: 0, db: '?' };
     }
 
+    // Wspólny punkt zerowy regionu. Roślinność i kamienie są losowane od numeru chunka liczonego od punktu zerowego,
+    // więc wszyscy gracze z tej samej okolicy MUSZĄ mieć identyczny punkt zerowy - inaczej każdy widziałby inny las.
+    // Dlatego świat jest podzielony na siatkę regionów (0.2° szer., szerokość w stopniach dobrana do szerokości geograficznej: ok. 22 x 22 km),
+    // a punktem zerowym jest środek regionu, w którym stoi gracz. UWAGA: te stałe i wzór muszą być takie same na serwerze.
+    regionOrigin(lat, lon) {
+        const LAT_STEP = 0.2;
+        const i = Math.floor(lat / LAT_STEP);
+        const r6 = (v) => Math.round(v * 1e6) / 1e6;
+        const midLat = (i + 0.5) * LAT_STEP;
+        // szerokość regionu w stopniach dobrana do szerokości geograficznej, żeby region miał wszędzie ok. 22 x 22 km
+        const lonStep = Math.min(3, Math.round(LAT_STEP / Math.max(0.05, Math.cos(this.degToRad(midLat))) * 1000) / 1000);
+        const j = Math.floor(lon / lonStep);
+        return { lat: r6(midLat), lon: r6((j + 0.5) * lonStep), key: i + ',' + j };
+    }
+
     // Zmienia punkt zerowy świata (wołać przed utworzeniem HeightField, workera i parsowaniem OSM)
-    setOrigin(lat, lon) {
+    setOrigin(lat, lon, key) {
+        this.regionKey = key || '';
         this.START_LAT = lat;
         this.START_LON = lon;
         this.m_per_lon = 111320.0 * Math.cos(this.degToRad(lat));

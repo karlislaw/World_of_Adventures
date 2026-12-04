@@ -21,26 +21,17 @@ let worker = null;
 let spawn = { x: 0, z: 0, info: null };      // pozycja startowa gracza we współrzędnych świata + opis źródła pozycji
 const getTerrainHeight = (gx, gz) => heightField.sample(gx, gz);
 
-// Punkt zerowy świata jest zapamiętany między uruchomieniami, żeby zebrane kamienie (klucze liczone od punktu
-// zerowego) zgadzały się po restarcie. Gdy gracz jest dalej niż ORIGIN_RESET_M od zapamiętanego punktu
-// (precyzja float32 maleje z odległością), punktem zerowym zostaje bieżąca pozycja.
-const ORIGIN_KEY = 'geo_origin_v1';
-const ORIGIN_RESET_M = 15000;
-
+// Punkt zerowy świata = środek regionu (siatka ok. 22 x 22 km), w którym jest gracz - patrz geoService.regionOrigin.
+// Dzięki temu wszyscy gracze z tej okolicy dostają ten sam las, te same kamienie i te same chunki,
+// a ich pozycje (wymieniane jako szerokość/długość geograficzna) nakładają się dokładnie.
 function pickOrigin(loc) {
-    try {
-        const o = JSON.parse(localStorage.getItem(ORIGIN_KEY));
-        if (o && isFinite(o.lat) && isFinite(o.lon) &&
-            geoService.distanceM(o.lat, o.lon, loc.lat, loc.lon) < ORIGIN_RESET_M) return o;
-    } catch (e) {}
-    const o = { lat: loc.lat, lon: loc.lon };
-    try { localStorage.setItem(ORIGIN_KEY, JSON.stringify(o)); } catch (e) {}
-    return o;
+    return geoService.regionOrigin(loc.lat, loc.lon);
 }
 
 function startWorld(loc) {
     const origin = pickOrigin(loc);
-    geoService.setOrigin(origin.lat, origin.lon);
+    geoService.setOrigin(origin.lat, origin.lon, origin.key);
+    Inventory._load();     // dopiero teraz znamy region: wczytaj ponownie zapis (zebrane kamienie są przypisane do regionu)
     const p = geoService.latlonToM(loc.lat, loc.lon);
     spawn = { x: p.x, z: p.z, info: loc };
 

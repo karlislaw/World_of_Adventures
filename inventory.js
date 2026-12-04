@@ -400,7 +400,8 @@ const Inventory = {
     exportData() {
         return {
             v: 1, grid: this.grid, equip: this.equip,
-            collected: typeof Stones !== 'undefined' ? Array.from(Stones.collected) : []
+            collected: typeof Stones !== 'undefined' ? Array.from(Stones.collected) : [],
+            region: typeof geoService !== 'undefined' ? geoService.regionKey : ''     // klucze kamieni mają sens tylko w tym regionie
         };
     },
 
@@ -433,7 +434,9 @@ const Inventory = {
             const id = d.equip[s.id];
             this.equip[s.id] = id && this._allowed(id, s.id) ? id : null;
         }
-        if (Array.isArray(d.collected) && typeof Stones !== 'undefined') Stones.collected = new Set(d.collected);
+        // zebrane kamienie liczą się tylko w tym samym regionie (stary zapis sprzed regionów nie ma pola `region`: zaczynamy od nowa)
+        const here = typeof geoService !== 'undefined' ? geoService.regionKey : '';
+        if (Array.isArray(d.collected) && typeof Stones !== 'undefined' && d.region === here) Stones.collected = new Set(d.collected);
     },
 
     // Ekwipunek z serwera (zapis na koncie) zastępuje lokalny; wołane po wczytaniu profilu
