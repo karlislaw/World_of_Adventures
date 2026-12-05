@@ -21,6 +21,8 @@ const Multiplayer = {
     connected: false,
     cloudReady: false,            // true po wczytaniu profilu z serwera: wtedy zmiany ekwipunku i wyglądu trafiają na konto
     _profileWaiters: [],
+    invAuth: false,               // serwer prowadzi ekwipunek (dostaliśmy 'inv_state'); wtedy wysyłamy tylko operacje
+    _opSent: 0,
     _worldOk: false,              // serwer potwierdził wspólny stan świata (dostaliśmy listę 'ents')
     _seq: 0,
     _pending: new Map(),          // seq -> { cb, timer }
@@ -95,7 +97,7 @@ const Multiplayer = {
                 reconnection: true, reconnectionDelay: 2000, reconnectionDelayMax: 15000
             });
             sock.on('connect', () => { this.connected = true; this._refreshHud(); });
-            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._worldOk = false; this._failPending(); this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
+            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._worldOk = false; this.invAuth = false; this._opSent = 0; this._failPending(); this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
             sock.on('connect_error', (e) => {
                 if (e && e.message === 'auth') { this._setHud('Serwer odrzucił logowanie (uruchom grę ponownie)'); this._resolveProfile(); }
                 else this._setHud('Łączenie z serwerem…');
@@ -107,6 +109,7 @@ const Multiplayer = {
             sock.on('attack', (id) => { const r = this._remote.get(id); if (r) r.atk = 0; });
             sock.on('profile', (p) => this._onProfile(p));
             sock.on('ents', (e) => this._onEnts(e));
+            sock.on('inv_state', (s) => this._onInvState(s));
             sock.on('ent', (e) => this._onEnt(e));
             sock.on('harvest_result', (r) => this._onHarvestResult(r));
         }).catch(() => { this._connecting = false; this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'); this._resolveProfile(); });
@@ -119,9 +122,6 @@ const Multiplayer = {
         if (this.cloudReady) {
             if (p.saved) {
                 if (Array.isArray(p.look) && typeof Appearance !== 'undefined') Appearance.setFromServer(p.look);
-                if (p.inv && typeof Inventory !== 'undefined') Inventory.importData(p.inv);
-            } else {        // nowe konto na serwerze: wysyłamy to, co jest lokalnie
-                if (typeof Inventory !== 'undefined') this.sendInventory(Inventory.exportData());
             }
         }
         // Wygląd dla innych graczy: gdy zapis z konta istniał, serwer zna go sam; w pozostałych przypadkach wysyłamy lokalny
@@ -177,7 +177,18 @@ const Multiplayer = {
         this._pending.clear();
     },
 
-    sendInventory(data) { if (this._socket && this.connected) this._socket.emit('inv', data); },
+    // Ekwipunek prowadzi serwer: pełny stan przychodzi jako 'inv_state'. `ack` = numer ostatniej naszej operacji, którą serwer
+    // uwzględnił; gdy mamy jeszcze operacje w drodze (ack < wysłane), pomijamy ten stan, bo kolejny będzie nowszy.
+    _onInvState(s) {
+        if (!s || !s.inv) return;
+        this.invAuth = true;
+        if ((s.ack || 0) >= this._opSent && typeof Inventory !== 'undefined') Inventory.importData(s.inv);
+    },
+    sendInvOp(op) {
+        if (!this._socket || !this.connected) return;
+        op.n = ++this._opSent;
+        this._socket.emit('inv_op', op);
+    },
 
     // Wygląd własnej postaci (6 liczb) - przy połączeniu i po każdej zmianie w kreatorze
     sendLook() {
@@ -191,6 +202,8 @@ const Multiplayer = {
         this.connected = false;
         this.cloudReady = false;
         this._worldOk = false;
+        this.invAuth = false;
+        this._opSent = 0;
         this._failPending();
         this._connecting = false;
         this._clearRemote();

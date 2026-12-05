@@ -154,15 +154,13 @@ const Gather = {
             if (!r.ok) {
                 if (r.reason === 'dead') Inventory.toast(tgt.kind === 'tree' ? 'Z tego drzewa nic już nie spadnie' : 'Ten krzak jest już obrany');
                 else if (r.reason === 'timeout') Inventory.toast('Brak odpowiedzi serwera');
+                else if (r.reason === 'full') Inventory.toast('Plecak jest pełny');
+                else if (r.reason === 'busy') Inventory.toast('Serwer wczytuje ekwipunek, spróbuj za chwilę');
                 return;
             }
             if (!r.drops.length) { Inventory.toast(tgt.kind === 'tree' ? 'Z tego drzewa nic już nie spadnie' : 'Ten krzak jest już obrany'); return; }
-            const got = [];
-            for (const dr of r.drops) {
-                if (Inventory.add(dr.id, dr.n) > 0) got.push(Inventory.items[dr.id].name);
-                else { Inventory.toast('Plecak jest pełny'); return; }
-            }
-            Inventory.toast('Zdobyto: ' + got.join(', '));
+            // łup trafił już do plecaka po stronie serwera (jego stan przychodzi osobno); tu tylko komunikat
+            Inventory.toast('Zdobyto: ' + r.drops.map((d) => Inventory.items[d.id] ? Inventory.items[d.id].name : d.id).join(', '));
         });
     },
 

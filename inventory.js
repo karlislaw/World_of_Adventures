@@ -166,33 +166,15 @@ const Inventory = {
         return n;
     },
 
-    // Czy jest miejsce na jedną sztukę
-    canAdd(id) {
-        const it = this.items[id];
-        if (!it) return false;
-        for (const c of this.grid) if (!c || (c.id === id && c.count < it.stack)) return true;
-        return false;
-    },
+    // Czy jest miejsce na jedną sztukę (logika wspólna z serwerem: inventory_core.js)
+    canAdd(id) { return InventoryCore.canAdd(this, this.items, id); },
 
     // Dodaje n sztuk (najpierw dokłada do stosów, potem zajmuje puste pola). Zwraca, ile weszło.
+    // Uwaga: w grze sieciowej łup dodaje serwer; to wywołanie służy trybowi jednoosobowemu.
     add(id, n = 1) {
-        const it = this.items[id];
-        if (!it) return 0;
-        let left = n;
-        for (const c of this.grid) {
-            if (left > 0 && c && c.id === id && c.count < it.stack) {
-                const t = Math.min(left, it.stack - c.count);
-                c.count += t; left -= t;
-            }
-        }
-        for (let i = 0; i < this.grid.length && left > 0; i++) {
-            if (!this.grid[i]) {
-                const t = Math.min(left, it.stack);
-                this.grid[i] = { id, count: t }; left -= t;
-            }
-        }
-        if (left !== n) { this._changed(); }
-        return n - left;
+        const got = InventoryCore.add(this, this.items, id, n);
+        if (got > 0) this._changed();
+        return got;
     },
 
     // =================================================================
@@ -221,12 +203,11 @@ const Inventory = {
         const e = Stones.nearest(this._playerPos, this.config.pickupRadius);
         if (!e) { this.toast('Nic do podniesienia w pobliżu'); return; }
         if (!this.canAdd('stone')) { this.toast('Plecak jest pełny'); return; }
-        if (typeof Multiplayer !== 'undefined' && Multiplayer.worldSync) {        // gra sieciowa: kamień zabiera serwer (nikt inny go już nie weźmie)
+        if (typeof Multiplayer !== 'undefined' && Multiplayer.worldSync) {        // gra sieciowa: kamień zabiera serwer i sam dodaje go do plecaka
             Multiplayer.requestHarvest({ id: e.eid, kind: 'stone' }, (r) => {
-                if (!r.ok) { this.toast(r.reason === 'timeout' ? 'Brak odpowiedzi serwera' : 'Ktoś już zabrał ten kamień'); return; }
-                Stones.applyRemote(e.eid, true, 30 * 60000);
-                if (this.add('stone', 1) === 1) this.toast('Podniesiono: Kamień');
-                else this.toast('Plecak jest pełny');
+                if (r.ok) { Stones.applyRemote(e.eid, true, 30 * 60000); this.toast('Podniesiono: Kamień'); return; }
+                this.toast(r.reason === 'timeout' ? 'Brak odpowiedzi serwera' : r.reason === 'full' ? 'Plecak jest pełny'
+                    : r.reason === 'busy' ? 'Serwer wczytuje ekwipunek, spróbuj za chwilę' : 'Ktoś już zabrał ten kamień');
             });
             return;
         }
@@ -308,55 +289,42 @@ const Inventory = {
             this.sel = null;
         } else {
             // z okienka do okienka (np. z prawej ręki do lewej)
-            const a = this.equip[s.slot], b = this.equip[slot];
-            if (this._allowed(a, slot) && (!b || this._allowed(b, s.slot))) {
-                this.equip[slot] = a; this.equip[s.slot] = b || null;
-                this._changed(); this.sel = null;
-            } else this._flash('slot', slot);
+            const r = InventoryCore.swapSlots(this, this.items, s.slot, slot);
+            if (r.ok) { this._changed(); this._sendOp('swap', s.slot, slot); this.sel = null; }
+            else this._flash('slot', slot);
         }
         this._render();
     },
 
+    // Operacje na plecaku liczy inventory_core.js (ten sam kod co na serwerze). W grze sieciowej każdą udaną operację
+    // wysyłamy też serwerowi, a on odsyła prawdziwy stan (patrz Multiplayer, 'inv_state').
+    _sendOp(op, a, b) {
+        if (typeof Multiplayer !== 'undefined' && Multiplayer.invAuth) Multiplayer.sendInvOp({ op, a, b });
+    },
+
     _moveGridToGrid(a, b) {
-        const A = this.grid[a], B = this.grid[b];
-        if (!A) return;
-        if (!B) { this.grid[b] = A; this.grid[a] = null; }
-        else if (B.id === A.id) {
-            const max = this.items[A.id].stack, t = Math.min(A.count, max - B.count);
-            B.count += t; A.count -= t;
-            if (A.count <= 0) this.grid[a] = null;
-        } else { this.grid[a] = B; this.grid[b] = A; }
+        const r = InventoryCore.moveGrid(this, this.items, a, b);
+        if (!r.ok) return;
         this._changed();
+        this._sendOp('move', a, b);
     },
 
     // Bierze jedną sztukę ze stosu w polu i zakłada. Zajęte okienko: stary przedmiot wraca do siatki.
     _equipFromGrid(i, slot) {
-        const cell = this.grid[i];
-        if (!cell || !this._allowed(cell.id, slot)) return false;
-        const old = this.equip[slot], id = cell.id;
-        if (old && cell.count > 1 && !this.canAdd(old)) { this.toast('Brak miejsca w plecaku'); return false; }
-        cell.count--;
-        if (cell.count <= 0) this.grid[i] = null;
-        if (old) {
-            if (!this.grid[i]) this.grid[i] = { id: old, count: 1 };
-            else this.add(old, 1);
-        }
-        this.equip[slot] = id;
+        const r = InventoryCore.equipFromGrid(this, this.items, i, slot);
+        if (!r.ok) { if (r.reason === 'full') this.toast('Brak miejsca w plecaku'); return false; }
         this._changed();
+        this._sendOp('equip', i, slot);
         return true;
     },
 
     // Zdejmuje przedmiot z okienka do siatki (do pola `prefer`, jeśli się da)
     _unequip(slot, prefer) {
-        const id = this.equip[slot];
-        if (!id) return false;
-        const it = this.items[id];
-        const c = prefer >= 0 ? this.grid[prefer] : null;
-        if (prefer >= 0 && !c) this.grid[prefer] = { id, count: 1 };
-        else if (c && c.id === id && c.count < it.stack) c.count++;
-        else if (!this.add(id, 1)) { this.toast('Brak miejsca w plecaku'); return false; }
-        this.equip[slot] = null;
+        const p = prefer >= 0 ? prefer : -1;
+        const r = InventoryCore.unequip(this, this.items, slot, p);
+        if (!r.ok) { if (r.reason === 'full') this.toast('Brak miejsca w plecaku'); return false; }
         this._changed();
+        this._sendOp('unequip', slot, p);
         return true;
     },
 
@@ -417,7 +385,6 @@ const Inventory = {
     _save() {
         const data = this.exportData();
         try { localStorage.setItem(this._activeKey, JSON.stringify(data)); } catch (e) { /* tryb prywatny / brak miejsca: gramy bez zapisu */ }
-        if (typeof Multiplayer !== 'undefined' && Multiplayer.cloudReady) Multiplayer.sendInventory(data);   // kopia na koncie (serwer)
     },
 
     _load() {
@@ -453,6 +420,7 @@ const Inventory = {
         this.grid.fill(null);
         for (const s of this.slots) this.equip[s.id] = null;
         this._applyData(d);
+        this.sel = null;
         try { localStorage.setItem(this._activeKey, JSON.stringify(this.exportData())); } catch (e) {}
         for (const a of this._avatars) this._applyHeld(a);
         if (this._previewAvatar) this._applyHeld(this._previewAvatar);
