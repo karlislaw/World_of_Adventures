@@ -21,6 +21,9 @@ const Multiplayer = {
     connected: false,
     cloudReady: false,            // true po wczytaniu profilu z serwera: wtedy zmiany ekwipunku i wyglądu trafiają na konto
     _profileWaiters: [],
+    _worldOk: false,              // serwer potwierdził wspólny stan świata (dostaliśmy listę 'ents')
+    _seq: 0,
+    _pending: new Map(),          // seq -> { cb, timer }
     online: 0,
     _socket: null,
     _remote: new Map(),           // id -> { avatar, group, label, tx, tz, rot, speed, name }
@@ -92,7 +95,7 @@ const Multiplayer = {
                 reconnection: true, reconnectionDelay: 2000, reconnectionDelayMax: 15000
             });
             sock.on('connect', () => { this.connected = true; this._refreshHud(); });
-            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
+            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._worldOk = false; this._failPending(); this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
             sock.on('connect_error', (e) => {
                 if (e && e.message === 'auth') { this._setHud('Serwer odrzucił logowanie (uruchom grę ponownie)'); this._resolveProfile(); }
                 else this._setHud('Łączenie z serwerem…');
@@ -103,6 +106,9 @@ const Multiplayer = {
             sock.on('correct', (c) => this._onCorrect(c));
             sock.on('attack', (id) => { const r = this._remote.get(id); if (r) r.atk = 0; });
             sock.on('profile', (p) => this._onProfile(p));
+            sock.on('ents', (e) => this._onEnts(e));
+            sock.on('ent', (e) => this._onEnt(e));
+            sock.on('harvest_result', (r) => this._onHarvestResult(r));
         }).catch(() => { this._connecting = false; this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'); this._resolveProfile(); });
     },
 
@@ -133,6 +139,44 @@ const Multiplayer = {
     },
     _resolveProfile() { const w = this._profileWaiters; this._profileWaiters = []; for (const f of w) f(); },
 
+    // ---- Wspólny stan świata (rośliny, kamienie): serwer jest sędzią ----
+    get worldSync() { return !!(this._socket && this.connected && this._worldOk); },
+
+    // Lista wyczerpanych obiektów regionu (po wejściu do gry / zmianie regionu): zastępuje poprzedni stan
+    _onEnts(e) {
+        this._worldOk = true;
+        if (typeof Plants !== 'undefined') Plants.remoteDead.clear();
+        if (typeof Stones !== 'undefined') Stones.clearRemote();
+        for (const d of (e && Array.isArray(e.dead) ? e.dead : [])) this._applyEnt(d.id, true, d.ms, false);
+    },
+    // Zmiana pojedynczego obiektu (ktoś w pobliżu uderzył drzewo / podniósł kamień)
+    _onEnt(e) { if (e && typeof e.id === 'string') this._applyEnt(e.id, !!e.dead, e.ms, true); },
+    _applyEnt(id, dead, ms, shake) {
+        const kind = id.split('|')[1];
+        if (kind === 's') { if (typeof Stones !== 'undefined') Stones.applyRemote(id, dead, ms); }
+        else if (typeof Plants !== 'undefined') Plants.applyRemote(id, dead, ms, shake);
+    },
+
+    // Prośba o zebranie: req = { id, kind: 'tree'|'bush'|'stone', sp? }. cb({ ok, drops, reason }) po odpowiedzi serwera.
+    requestHarvest(req, cb) {
+        const seq = ++this._seq;
+        const timer = setTimeout(() => { this._pending.delete(seq); cb({ ok: false, reason: 'timeout' }); }, 5000);
+        this._pending.set(seq, { cb, timer, id: req.id });
+        this._socket.emit('harvest', { seq, id: req.id, kind: req.kind, sp: req.sp });
+    },
+    _onHarvestResult(r) {
+        const p = r && this._pending.get(r.seq);
+        if (!p) return;
+        clearTimeout(p.timer);
+        this._pending.delete(r.seq);
+        if (!r.ok && r.reason === 'dead' && p.id) this._applyEnt(p.id, true, r.ms, false);
+        p.cb(r);
+    },
+    _failPending() {
+        for (const [, p] of this._pending) { clearTimeout(p.timer); p.cb({ ok: false, reason: 'timeout' }); }
+        this._pending.clear();
+    },
+
     sendInventory(data) { if (this._socket && this.connected) this._socket.emit('inv', data); },
 
     // Wygląd własnej postaci (6 liczb) - przy połączeniu i po każdej zmianie w kreatorze
@@ -146,6 +190,8 @@ const Multiplayer = {
         if (this._socket) { try { this._socket.disconnect(); } catch (e) {} this._socket = null; }
         this.connected = false;
         this.cloudReady = false;
+        this._worldOk = false;
+        this._failPending();
         this._connecting = false;
         this._clearRemote();
         this._setHud('');
@@ -232,7 +278,7 @@ const Multiplayer = {
             const pos = this._player.position;
             const ll = this._geo.mToLatLon(pos.x, pos.z);
             const st = (typeof playerController !== 'undefined' && playerController.state) || {};
-            this._socket.volatile.emit('state', { lat: ll.lat, lon: ll.lon, rot: this._player.rotation.y, speed: st.speed || 0,
+            this._socket.volatile.emit('state', { lat: ll.lat, lon: ll.lon, rot: this._player.rotation.y, speed: st.speed || 0, rk: (typeof geoService !== 'undefined' && geoService.regionKey) || '',
                 hl: (typeof Inventory !== 'undefined' && Inventory.equip.handL) || '', hr: (typeof Inventory !== 'undefined' && Inventory.equip.handR) || '' });
         }
 

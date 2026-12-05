@@ -221,6 +221,15 @@ const Inventory = {
         const e = Stones.nearest(this._playerPos, this.config.pickupRadius);
         if (!e) { this.toast('Nic do podniesienia w pobliżu'); return; }
         if (!this.canAdd('stone')) { this.toast('Plecak jest pełny'); return; }
+        if (typeof Multiplayer !== 'undefined' && Multiplayer.worldSync) {        // gra sieciowa: kamień zabiera serwer (nikt inny go już nie weźmie)
+            Multiplayer.requestHarvest({ id: e.eid, kind: 'stone' }, (r) => {
+                if (!r.ok) { this.toast(r.reason === 'timeout' ? 'Brak odpowiedzi serwera' : 'Ktoś już zabrał ten kamień'); return; }
+                Stones.applyRemote(e.eid, true, 30 * 60000);
+                if (this.add('stone', 1) === 1) this.toast('Podniesiono: Kamień');
+                else this.toast('Plecak jest pełny');
+            });
+            return;
+        }
         if (Stones.take(e) && this.add('stone', 1) === 1) {
             this.toast('Podniesiono: Kamień');
             this._dom.pick.classList.toggle('ready', !!Stones.nearest(this._playerPos, this.config.pickupRadius));

@@ -147,6 +147,25 @@ const Gather = {
 
     },
 
+    // Uderzenie w grze sieciowej: drżenie od razu, łup po odpowiedzi serwera (wspólny stan roślin dla wszystkich graczy)
+    _hitOnline(tgt) {
+        Plants.shake(tgt);
+        Multiplayer.requestHarvest({ id: Plants.eidOf(tgt), kind: tgt.kind, sp: tgt.species }, (r) => {
+            if (!r.ok) {
+                if (r.reason === 'dead') Inventory.toast(tgt.kind === 'tree' ? 'Z tego drzewa nic już nie spadnie' : 'Ten krzak jest już obrany');
+                else if (r.reason === 'timeout') Inventory.toast('Brak odpowiedzi serwera');
+                return;
+            }
+            if (!r.drops.length) { Inventory.toast(tgt.kind === 'tree' ? 'Z tego drzewa nic już nie spadnie' : 'Ten krzak jest już obrany'); return; }
+            const got = [];
+            for (const dr of r.drops) {
+                if (Inventory.add(dr.id, dr.n) > 0) got.push(Inventory.items[dr.id].name);
+                else { Inventory.toast('Plecak jest pełny'); return; }
+            }
+            Inventory.toast('Zdobyto: ' + got.join(', '));
+        });
+    },
+
     _onHit() {
         const tgt = this._target;
         if (!tgt) return;
@@ -157,6 +176,7 @@ const Gather = {
         for (const d of (tgt.drops || Plants.config.harvest[tgt.kind].drops)) {
             if (!Inventory.canAdd(d.id)) { Inventory.toast('Plecak jest pełny'); return; }   // zanim roślina straci zapas
         }
+        if (typeof Multiplayer !== 'undefined' && Multiplayer.worldSync) { this._hitOnline(tgt); return; }   // gra sieciowa: łup losuje serwer
         const drops = Plants.hit(tgt);
         if (!drops.length) {
             Inventory.toast(tgt.kind === 'tree' ? 'Z tego drzewa nic już nie spadnie' : 'Ten krzak jest już obrany');

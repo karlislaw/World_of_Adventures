@@ -573,6 +573,21 @@ const Plants = {
         return moved;
     },
 
+    // --- Tryb sieciowy: stan roślin wspólny dla wszystkich graczy (serwer decyduje, patrz multiplayer.js) ---
+    remoteDead: new Map(),          // eid -> kiedy odrasta [ms]
+
+    // Identyfikator rośliny wspólny dla wszystkich graczy: region + rodzaj + pozycja w cm od środka regionu
+    eidOf(o) {
+        return geoService.regionKey + '|' + (o.kind === 'tree' ? 't' : 'b') + '|' + Math.round(o.x * 100) + '|' + Math.round(o.z * 100);
+    },
+    isRemoteDead(o) { const t = this.remoteDead.get(this.eidOf(o)); return !!t && Date.now() < t; },
+    applyRemote(eid, dead, ms, shake) {
+        if (dead) this.remoteDead.set(eid, Date.now() + (ms || 0)); else this.remoteDead.delete(eid);
+        if (shake) {                                  // ktoś inny uderza roślinę: pokaż drżenie
+            for (const g of this._liveGroups()) for (const o of g.userData.obstacles) if (this.eidOf(o) === eid) { this.shake(o); return; }
+        }
+    },
+
     // Najbliższa roślina, którą da się uderzyć (w zasięgu reach od pozycji gracza, liczone do brzegu przeszkody).
     // facing = kąt (rotation.y gracza); w stożku przed postacią ma pierwszeństwo.
     nearestHittable(pos, reach, facing) {
@@ -588,6 +603,7 @@ const Plants = {
                 if (d > reach) continue;
                 const st = this.harvest.get(o.key);
                 if (st && st.left <= 0 && Date.now() < st.regrowAt) continue;   // wyczerpana
+                if (this.isRemoteDead(o)) continue;                              // wyczerpana (wg serwera)
                 const len = Math.sqrt(dx * dx + dz * dz) || 1;
                 const dot = (dx * fx + dz * fz) / len;                          // 1 = dokładnie przed postacią
                 const score = d + (1 - dot) * 1.5;

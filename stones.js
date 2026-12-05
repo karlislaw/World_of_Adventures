@@ -123,6 +123,43 @@ const Stones = {
     // Zebrane kamienie: klucze "chunkX,chunkZ,id". Zapisuje je inventory.js (localStorage), tu tylko sprawdzamy.
     collected: new Set(),
 
+    // Tryb sieciowy: kamienie podniesione przez kogokolwiek w regionie (eid -> kiedy wracają, ms). Patrz multiplayer.js / serwer.
+    deadEid: new Map(),
+    _reviveT: 0,
+
+    // Identyfikator kamienia wspólny dla wszystkich graczy: region + pozycja w cm od środka regionu
+    eidOf(u, d, i) {
+        return geoService.regionKey + '|s|' + Math.round((u.ox + d[i]) * 100) + '|' + Math.round((u.oz + d[i + 2]) * 100);
+    },
+
+    isDead(eid) { const t = this.deadEid.get(eid); return !!t && Date.now() < t; },
+
+    // Stan z serwera: kamień podniesiony (dead, ms do powrotu) albo wrócił
+    applyRemote(eid, dead, ms) {
+        if (dead) this.deadEid.set(eid, Date.now() + (ms || 0)); else this.deadEid.delete(eid);
+        this._syncMeshes(eid);
+    },
+    clearRemote() { this.deadEid.clear(); this._syncMeshes(null); },
+
+    // Ustawia widoczność instancji: eid = jeden kamień, null = wszystkie
+    _syncMeshes(eid) {
+        if (!this._meshes) return;
+        const STRIDE = 10;
+        for (const m of this._meshes) {
+            const u = m.userData, d = u.stones;
+            let changed = false;
+            for (let i = 0; i < d.length; i += STRIDE) {
+                const id = this.eidOf(u, d, i);
+                if (eid && id !== eid) continue;
+                const k = i / STRIDE;
+                const hide = this.isDead(id) || this.collected.has(u.ckey + ',' + d[i + 9]);
+                m.setMatrixAt(k, hide ? this._zero : u.matrices[k]);
+                changed = true;
+            }
+            if (changed) m.instanceMatrix.needsUpdate = true;
+        }
+    },
+
     // Tworzy wspólną geometrię i materiał. Wywołać raz, po załadowaniu THREE.
     init() {
         this._zero = new THREE.Matrix4().makeScale(0, 0, 0);       // "usunięta" instancja
@@ -144,6 +181,7 @@ const Stones = {
         const pos = new THREE.Vector3(), scl = new THREE.Vector3();
         const quat = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
         const col = new THREE.Color();
+        const matrices = new Array(count), udata = { ox: group.position.x, oz: group.position.z };
         for (let i = 0; i < count; i++) {
             const s = i * STRIDE;
             const ry = stones[s + 5];
@@ -152,8 +190,9 @@ const Stones = {
             quat.setFromAxisAngle(up, stones[s + 3]);
             scl.set(stones[s + 4], ry, stones[s + 6]);
             mat.compose(pos, quat, scl);
+            matrices[i] = mat.clone();
             // zebrany kamień zostaje na liście (żeby indeksy się zgadzały), ale ma zerowy rozmiar
-            im.setMatrixAt(i, this.collected.has(ckey + ',' + stones[s + 9]) ? this._zero : mat);
+            im.setMatrixAt(i, (this.collected.has(ckey + ',' + stones[s + 9]) || this.isDead(this.eidOf(udata, stones, s))) ? this._zero : mat);
 
             const base = cfg.colors[stones[s + 7]] || cfg.colors[0], sh = stones[s + 8];
             col.setRGB(base[0] * sh, base[1] * sh, base[2] * sh);
@@ -169,6 +208,7 @@ const Stones = {
         im.userData.oz = group.position.z;
         im.userData.ckey = ckey;
         im.userData.stones = stones;                    // surowe dane (do podnoszenia)
+        im.userData.matrices = matrices;                // macierze instancji (do przywracania kamieni po powrocie)
         im.userData.half = chunkSize / 2;
         group.add(im);
         this._meshes.push(im);
@@ -177,6 +217,11 @@ const Stones = {
     // Co klatkę: chunki z kamieniami poza zasięgiem nie są rysowane (kamienie są małe)
     update(playerPos) {
         if (!playerPos || !this._meshes) return;
+        this._reviveT += 1 / 60;
+        if (this._reviveT > 2 && this.deadEid.size) {       // co kilka sekund: kamienie, którym minął czas, wracają
+            this._reviveT = 0;
+            for (const [id, t] of this.deadEid) if (Date.now() >= t) { this.deadEid.delete(id); this._syncMeshes(id); }
+        }
         const R = this.config.range + 12, R2 = R * R;
         const list = this._meshes;
         for (let i = list.length - 1; i >= 0; i--) {
@@ -204,9 +249,9 @@ const Stones = {
                 const dd = dx * dx + dz * dz;
                 if (dd > bestD) continue;
                 const key = u.ckey + ',' + d[i + 9];
-                if (this.collected.has(key)) continue;
+                if (this.collected.has(key) || this.isDead(this.eidOf(u, d, i))) continue;
                 bestD = dd;
-                best = { mesh: m, index: i / STRIDE, key, kind: d[i + 7], dist: Math.sqrt(dd) };
+                best = { mesh: m, index: i / STRIDE, key, kind: d[i + 7], dist: Math.sqrt(dd), eid: this.eidOf(u, d, i) };
             }
         }
         return best;
