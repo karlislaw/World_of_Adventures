@@ -90,6 +90,13 @@ const Inventory = {
             slots: [],
             stack: 30,
             icon: '<svg viewBox="0 0 40 40"><path d="M8 34 C10 22 14 14 12 6 M14 35 C16 24 22 16 21 6 M21 35 C22 25 28 17 31 8 M27 35 C27 27 31 22 35 16" stroke="#3d4a1c" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M8 34 C10 22 14 14 12 6 M14 35 C16 24 22 16 21 6 M21 35 C22 25 28 17 31 8 M27 35 C27 27 31 22 35 16" stroke="#a9b45a" stroke-width="2.6" stroke-linecap="round" fill="none"/><path d="M6 31 L36 31" stroke="#8a5a2c" stroke-width="3" stroke-linecap="round"/></svg>'
+        },
+        pelt: {
+            name: 'Skóra wilka',
+            desc: 'Gruba, ciepła skóra wilka. Przyda się do wyrobu odzieży.',
+            slots: [],
+            stack: 20,
+            icon: '<svg viewBox="0 0 40 40"><path d="M8 10 C14 6 26 6 32 10 C36 16 35 24 31 30 C28 35 24 33 20 36 C16 33 12 35 9 30 C5 24 4 16 8 10 Z" fill="#7b7468" stroke="#3a352d" stroke-width="2" stroke-linejoin="round"/><path d="M12 14 C17 11 23 11 28 14 C30 19 29 24 26 28 C23 30 17 30 14 28 C11 24 10 19 12 14 Z" fill="#9a9284"/><path d="M15 18 L18 22 M22 17 L25 21 M18 25 L22 27" stroke="#5f594e" stroke-width="2" stroke-linecap="round"/></svg>'
         }
     },
 

@@ -1,0 +1,174 @@
+// =====================================================================
+//  ENEMIES (klient) - wilki rysowane na podstawie danych z serwera, pasek życia gracza, ekran porażki.
+//  Serwer decyduje o wszystkim (ruch wilków, trafienia, życie); tu jest tylko wygląd i płynne poruszanie.
+//  Nowy typ wroga: dopisz model w _makeWolf (albo podobną funkcję) i wybierz go po polu `type` z serwera.
+// =====================================================================
+const Enemies = {
+    config: { interp: 10, maxWolves: 12, hurtFlash: 0.35, barSeconds: 6 },
+
+    _scene: null, _player: null, _wolves: new Map(),
+    hp: 100, maxHp: 100, _hurtT: -99, _t: 0, _shown: false,
+
+    init(scene, player) {
+        this._scene = scene; this._player = player;
+        this._mat = {
+            fur: new THREE.MeshLambertMaterial({ color: 0x6f6a62 }),
+            dark: new THREE.MeshLambertMaterial({ color: 0x3b3833 }),
+            light: new THREE.MeshLambertMaterial({ color: 0xa7a196 }),
+            eye: new THREE.MeshBasicMaterial({ color: 0xffc34a })
+        };
+        this._geo = { box: new THREE.BoxGeometry(1, 1, 1), cone: new THREE.ConeGeometry(0.5, 1, 4) };
+        if (typeof document !== 'undefined') this._buildHud();
+    },
+
+    // ---------- model wilka z prostych brył (układ: przód = +Z, Y w górę, wysokość w kłębie ok. 0.75 m) ----------
+    _part(parent, geo, mat, sx, sy, sz, x, y, z) {
+        const m = new THREE.Mesh(geo, mat);
+        m.scale.set(sx, sy, sz); m.position.set(x, y, z);
+        parent.add(m); return m;
+    },
+    _makeWolf() {
+        const g = new THREE.Group(), body = new THREE.Group(), M = this._mat, B = this._geo.box;
+        g.add(body);
+        this._part(body, B, M.fur, 0.42, 0.40, 0.95, 0, 0.62, 0);            // tułów
+        this._part(body, B, M.light, 0.30, 0.18, 0.55, 0, 0.48, 0.1);        // jaśniejszy brzuch
+        const head = new THREE.Group(); head.position.set(0, 0.74, 0.55); body.add(head);
+        this._part(head, B, M.fur, 0.30, 0.28, 0.32, 0, 0, 0.05);           // głowa
+        this._part(head, B, M.dark, 0.16, 0.14, 0.28, 0, -0.04, 0.28);      // pysk
+        this._part(head, this._geo.cone, M.dark, 0.10, 0.16, 0.10, -0.1, 0.2, 0);   // uszy
+        this._part(head, this._geo.cone, M.dark, 0.10, 0.16, 0.10, 0.1, 0.2, 0);
+        this._part(head, B, M.eye, 0.05, 0.04, 0.02, -0.08, 0.05, 0.215);   // oczy
+        this._part(head, B, M.eye, 0.05, 0.04, 0.02, 0.08, 0.05, 0.215);
+        const tail = new THREE.Group(); tail.position.set(0, 0.7, -0.5); tail.rotation.x = -0.9; body.add(tail);
+        this._part(tail, B, M.dark, 0.12, 0.12, 0.5, 0, 0, -0.22);
+        const legs = [];
+        for (const [x, z] of [[-0.14, 0.38], [0.14, 0.38], [-0.14, -0.38], [0.14, -0.38]]) {
+            const l = new THREE.Group(); l.position.set(x, 0.46, z); body.add(l);
+            this._part(l, B, M.dark, 0.11, 0.46, 0.11, 0, -0.23, 0);
+            legs.push(l);
+        }
+        g.userData = { body, head, tail, legs, phase: Math.random() * 6 };
+        return g;
+    },
+    _makeBar() {
+        const c = document.createElement('canvas'); c.width = 64; c.height = 8;
+        const tex = new THREE.CanvasTexture(c);
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+        sp.scale.set(0.9, 0.11, 1); sp.position.y = 1.35; sp.renderOrder = 10;
+        sp.userData = { c, tex, last: -1 };
+        return sp;
+    },
+    _drawBar(sp, hp, mx) {
+        const u = sp.userData; if (u.last === hp) return; u.last = hp;
+        const x = u.c.getContext('2d'); x.clearRect(0, 0, 64, 8);
+        x.fillStyle = '#1b1b1b'; x.fillRect(0, 0, 64, 8);
+        x.fillStyle = '#d9412f'; x.fillRect(1, 1, Math.max(0, 62 * hp / mx), 6);
+        u.tex.needsUpdate = true;
+    },
+
+    // ---------- dane z serwera ----------
+    apply(list) {
+        if (!this._scene || !Array.isArray(list)) return;
+        const seen = new Set();
+        for (const e of list.slice(0, this.config.maxWolves)) {
+            if (!e || typeof e.id !== 'string' || !Number.isFinite(e.lat) || !Number.isFinite(e.lon)) continue;
+            seen.add(e.id);
+            const m = geoService.latlonToM(e.lat, e.lon);
+            let w = this._wolves.get(e.id);
+            if (!w) {
+                const group = this._makeWolf(), bar = this._makeBar();
+                group.add(bar); group.position.set(m.x, 0, m.z); group.rotation.y = e.rot || 0;
+                this._scene.add(group);
+                w = { id: e.id, group, bar, tx: m.x, tz: m.z, rot: e.rot || 0, hp: e.hp, mx: e.mx || 20, st: e.st || 0, flash: 0, moveV: 0, y: null };
+                this._wolves.set(e.id, w);
+            }
+            if (e.hp < w.hp) w.flash = this.config.hurtFlash;
+            w.tx = m.x; w.tz = m.z; w.rot = Number.isFinite(e.rot) ? e.rot : w.rot; w.hp = e.hp; w.mx = e.mx || w.mx; w.st = e.st || 0;
+            this._drawBar(w.bar, w.hp, w.mx);
+        }
+        for (const id of Array.from(this._wolves.keys())) if (!seen.has(id)) this._remove(id);
+    },
+
+    _remove(id) {
+        const w = this._wolves.get(id); if (!w) return;
+        this._scene.remove(w.group);
+        const u = w.bar.userData; if (u.tex) u.tex.dispose(); w.bar.material.dispose();
+        this._wolves.delete(id);
+    },
+    clear() { for (const id of Array.from(this._wolves.keys())) this._remove(id); },
+
+    // Najbliższy wilk w zasięgu (do obrotu gracza w stronę celu): { x, z, r, kind:'wolf' } albo null
+    targetNear(pos, range) {
+        let best = null, bd = range;
+        for (const w of this._wolves.values()) {
+            const d = Math.hypot(w.group.position.x - pos.x, w.group.position.z - pos.z);
+            if (d < bd) { bd = d; best = { x: w.group.position.x, z: w.group.position.z, r: 0, kind: 'wolf' }; }
+        }
+        return best;
+    },
+
+    // ---------- życie gracza ----------
+    setHp(h) {
+        if (!h || !Number.isFinite(h.hp)) return;
+        if (h.hurt || h.hp < this.hp) { this._hurtT = this._t; this._flash(); }
+        this.hp = h.hp; this._drawHud();
+    },
+    onDeath() {
+        this._hurtT = this._t;
+        if (this._death) { this._death.style.opacity = '1'; setTimeout(() => { if (this._death) this._death.style.opacity = '0'; }, 2600); }
+        if (typeof Inventory !== 'undefined') Inventory.toast('Wilk Cię pokonał - wracasz na miejsce startu');
+    },
+    onLoot(l) {
+        if (!l || typeof Inventory === 'undefined') return;
+        if (l.drops && l.drops.length) Inventory.toast('Zdobyto: ' + l.drops.map(d => (Inventory.items[d.id] ? Inventory.items[d.id].name : d.id)).join(', '));
+        else if (l.full) Inventory.toast('Plecak pełny - łup przepadł');
+    },
+
+    _buildHud() {
+        const st = document.createElement('style');
+        st.textContent = '#hp-bar{position:fixed;top:44px;left:50%;transform:translateX(-50%);width:170px;height:14px;border:2px solid rgba(255,255,255,.7);border-radius:8px;background:rgba(0,0,0,.55);overflow:hidden;z-index:30;display:none;pointer-events:none}' +
+            '#hp-fill{height:100%;width:100%;background:linear-gradient(#e85a45,#b52a1b);transition:width .2s}' +
+            '#hp-text{position:fixed;top:44px;left:50%;transform:translateX(-50%);width:170px;text-align:center;font:bold 10px/14px sans-serif;color:#fff;z-index:31;display:none;pointer-events:none;text-shadow:0 0 3px #000}' +
+            '#hurt-flash{position:fixed;inset:0;background:radial-gradient(transparent 45%,rgba(200,20,10,.55));opacity:0;transition:opacity .35s;pointer-events:none;z-index:29}' +
+            '#death-screen{position:fixed;inset:0;background:rgba(120,0,0,.6);opacity:0;transition:opacity .5s;pointer-events:none;z-index:60;display:flex;align-items:center;justify-content:center;color:#fff;font:bold 24px sans-serif;text-align:center;padding:20px}';
+        document.head.appendChild(st);
+        const mk = (id, parent) => { const d = document.createElement('div'); d.id = id; (parent || document.body).appendChild(d); return d; };
+        this._barEl = mk('hp-bar'); this._fill = document.createElement('div'); this._fill.id = 'hp-fill'; this._barEl.appendChild(this._fill);
+        this._txt = mk('hp-text'); this._hf = mk('hurt-flash'); this._death = mk('death-screen'); this._death.textContent = 'Zostałeś pokonany';
+    },
+    _flash() { if (this._hf) { this._hf.style.opacity = '1'; setTimeout(() => { if (this._hf) this._hf.style.opacity = '0'; }, 220); } },
+    _drawHud() {
+        if (!this._fill) return;
+        this._fill.style.width = Math.max(0, Math.min(100, this.hp / this.maxHp * 100)) + '%';
+        this._txt.textContent = Math.round(this.hp) + ' / ' + this.maxHp;
+    },
+
+    // ---------- co klatkę ----------
+    update(delta, getHeight) {
+        this._t += delta;
+        const show = this.hp < this.maxHp || this._t - this._hurtT < this.config.barSeconds;
+        if (this._barEl && show !== this._shown) { this._shown = show; this._barEl.style.display = this._txt.style.display = show ? 'block' : 'none'; }
+        const k = Math.min(1, delta * this.config.interp);
+        for (const w of this._wolves.values()) {
+            const g = w.group, u = g.userData;
+            const dx = w.tx - g.position.x, dz = w.tz - g.position.z, dist = Math.hypot(dx, dz);
+            if (dist > 20) { g.position.x = w.tx; g.position.z = w.tz; } else { g.position.x += dx * k; g.position.z += dz * k; }
+            // lekka kolizja kosmetyczna z drzewami/krzakami (serwer nie zna mapy)
+            if (typeof Plants !== 'undefined' && Plants.resolveCollision) { try { Plants.resolveCollision(g.position, 0.3); } catch (e) {} }
+            const h = getHeight ? getHeight(g.position.x, g.position.z) : 0;
+            g.position.y = w.y === null ? h : g.position.y + (h - g.position.y) * Math.min(1, delta * 12); w.y = g.position.y;
+            let dr = w.rot - g.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); g.rotation.y += dr * k;
+            const speed = Math.min(6, dist * this.config.interp);
+            u.phase += delta * (4 + speed * 2.2);
+            const sw = Math.min(1, speed / 3) * 0.7;
+            u.legs[0].rotation.x = Math.sin(u.phase) * sw; u.legs[3].rotation.x = Math.sin(u.phase) * sw;
+            u.legs[1].rotation.x = -Math.sin(u.phase) * sw; u.legs[2].rotation.x = -Math.sin(u.phase) * sw;
+            u.body.position.y = Math.abs(Math.sin(u.phase)) * 0.03 * Math.min(1, speed / 3);
+            u.tail.rotation.z = Math.sin(u.phase * 0.7) * 0.25;
+            u.head.rotation.x = w.st === 2 ? 0.45 + Math.sin(this._t * 18) * 0.15 : (w.st === 0 ? 0.25 : 0);   // atak: głowa w dół, spokój: nisko
+            if (w.flash > 0) { w.flash -= delta; const s = 1 + Math.max(0, w.flash) * 0.35; g.scale.set(s, s, s); } else if (g.scale.x !== 1) g.scale.set(1, 1, 1);
+            w.bar.visible = w.hp < w.mx;
+        }
+    }
+};
+if (typeof module !== 'undefined') module.exports = Enemies;

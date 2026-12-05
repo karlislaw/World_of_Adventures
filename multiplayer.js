@@ -97,7 +97,7 @@ const Multiplayer = {
                 reconnection: true, reconnectionDelay: 2000, reconnectionDelayMax: 15000
             });
             sock.on('connect', () => { this.connected = true; this._refreshHud(); });
-            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._worldOk = false; this.invAuth = false; this._opSent = 0; this._failPending(); this._clearRemote(); this._setHud('Rozłączono, łączę ponownie…'); });
+            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._worldOk = false; this.invAuth = false; this._opSent = 0; this._failPending(); this._clearRemote(); if (typeof Enemies !== 'undefined') Enemies.clear(); this._setHud('Rozłączono, łączę ponownie…'); });
             sock.on('connect_error', (e) => {
                 if (e && e.message === 'auth') { this._setHud('Serwer odrzucił logowanie (uruchom grę ponownie)'); this._resolveProfile(); }
                 else this._setHud('Łączenie z serwerem…');
@@ -112,6 +112,10 @@ const Multiplayer = {
             sock.on('inv_state', (s) => this._onInvState(s));
             sock.on('ent', (e) => this._onEnt(e));
             sock.on('harvest_result', (r) => this._onHarvestResult(r));
+            sock.on('enemies', (l) => { if (typeof Enemies !== 'undefined') Enemies.apply(l); });
+            sock.on('hp', (h) => { if (typeof Enemies !== 'undefined') Enemies.setHp(h); });
+            sock.on('respawn', (c) => { this._onCorrect(c); if (typeof Enemies !== 'undefined') Enemies.onDeath(); });
+            sock.on('loot', (l) => { if (typeof Enemies !== 'undefined') Enemies.onLoot(l); });
         }).catch(() => { this._connecting = false; this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'); this._resolveProfile(); });
     },
 
