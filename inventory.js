@@ -569,8 +569,8 @@ const Inventory = {
         const cfg = this.config;
         const css = document.createElement('style');
         css.textContent = `
-            #side-btns { position: fixed; top: 10px; left: 8px; z-index: 20; display: flex; flex-direction: row; gap: 8px; }       /* górny rząd: koło zębate (hud.js), plecak, crafting */
-            #act-btns { position: fixed; bottom: 40px; right: 8px; z-index: 20; display: flex; flex-direction: column; gap: 8px; }
+            #side-btns { position: fixed; top: 10px; right: 8px; z-index: 20; display: flex; flex-direction: row-reverse; gap: 8px; }       /* przyciski funkcyjne: od prawej koło zębate (hud.js), plecak, crafting */
+            #act-btns { position: fixed; bottom: 40px; right: 8px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }       /* przyciski akcji: przy prawej krawędzi */
             .side-btn { width: 40px; height: 40px; padding: 0; box-sizing: border-box; border-radius: 10px; border: 2px solid rgba(255,255,255,.4);
                 background: rgba(20,28,34,.72); display: flex; align-items: center; justify-content: center;
                 touch-action: manipulation; cursor: pointer; transition: opacity .2s, box-shadow .2s; }
