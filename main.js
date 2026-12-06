@@ -494,6 +494,7 @@ Menu.onOpen = () => { playerGroup.visible = false; };      // powrót do menu z 
 Menu.init(() => {
     Multiplayer.connect();            // serwer multiplayer (jeśli ustawiono adres)
     playerGroup.visible = true;       // koniec menu: postać z gry wraca na scenę, kamera przechodzi pod kontrolę gracza
+    Hud.refreshPortrait();            // karta gracza: głowa z aktualnego wyglądu
     console.log("Gra rozpoczęta!");
 });
 debugEl.innerText = "Ustalanie pozycji GPS...";

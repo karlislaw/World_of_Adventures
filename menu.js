@@ -365,8 +365,8 @@ const Menu = {
                     justify-content: space-around;
                     align-items: center;
                 }
-                .menu-logo {
-                    display: none; /* Układy mobilne w pionie oszczędzają miejsce */
+                .menu-logo {            /* w pionie napis zajmuje własny wiersz nad przyciskami */
+                    flex-basis: 100%; font-size: 20px; margin: 0 0 2px; letter-spacing: 1px;
                 }
                 .menu-left { flex-wrap: wrap; gap: 6px; }
                 .menu-btn {

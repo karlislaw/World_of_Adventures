@@ -6,6 +6,7 @@
 //  Nowa informacja do okna: dopisz element w _buildPanel (albo użyj Hud.addInfo(el)).
 // =====================================================================
 const Hud = {
+    config: { portraitYaw: 0.5, portraitDist: 1.1 },        // obrót głowy [rad] i odległość kamery [m] w ikonie gracza
     isOpen: false,
     _dom: null,
     _status: '',
@@ -19,7 +20,11 @@ const Hud = {
         this._buildStyle();
         this._buildButton();
         this._buildPanel();
+        this._buildCard();
         this.setStatus(this._status);
+        if (typeof Appearance !== 'undefined') Appearance.onChange(() => this.refreshPortrait());
+        if (typeof Auth !== 'undefined') Auth.onChange(() => this.refreshPortrait());
+        this.refreshPortrait();
     },
 
     _buildStyle() {
@@ -39,7 +44,18 @@ const Hud = {
             #hud-panel .hp-box { padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.07); font-size: 13px; line-height: 1.45; word-break: break-word; }
             #hud-panel #debug-info { position: static; max-width: none; padding: 0; background: none; border-radius: 0; color: #fff; font-size: 13px; white-space: pre-line; pointer-events: auto; }
             #hud-panel .hp-btn { display: block; width: 100%; margin-top: 14px; padding: 12px; border-radius: 10px; border: 2px solid #5fe08a; background: rgba(95,224,138,.15); color: #fff; font-size: 15px; touch-action: manipulation; cursor: pointer; }
-            body.menu-open #hud-panel { display: none !important; }
+            body.menu-open #hud-panel, body.menu-open #player-card { display: none !important; }
+            #player-card { position: fixed; left: 8px; top: 10px; z-index: 19; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+            #player-card .pc-face { width: 54px; height: 54px; border-radius: 50%; box-sizing: border-box; border: 2px solid rgba(255,255,255,.55); background: rgba(20,28,34,.72) center / cover no-repeat; flex: none; }
+            #player-card .pc-bars { width: 108px; display: flex; flex-direction: column; gap: 5px; }
+            #player-card .pc-bar { position: relative; height: 15px; box-sizing: border-box; border: 2px solid rgba(255,255,255,.6); border-radius: 8px; background: rgba(0,0,0,.55); overflow: hidden; }
+            #player-card .pc-bar.mana { height: 11px; }
+            #player-card .pc-fill { height: 100%; width: 100%; transition: width .25s; }
+            #player-card .hp .pc-fill { background: linear-gradient(#ea5a45, #b32a1a); }
+            #player-card .mana .pc-fill { background: linear-gradient(#5aa8ff, #2a63c9); }
+            #player-card .pc-txt { position: absolute; inset: 0; text-align: center; font: bold 10px/11px sans-serif; color: #fff; text-shadow: 0 0 3px #000; }
+            /* wąski ekran w pionie: karta pod rzędem przycisków funkcyjnych, żeby paski ich nie zasłaniały */
+            @media (max-width: 330px) { #player-card { top: 58px; } }
         `;
         document.head.appendChild(css);
     },
@@ -73,6 +89,65 @@ const Hud = {
         this._dom = { panel: p, status: p.querySelector('.hp-status'), info: p.querySelector('.hp-info') };
         const dbg = document.getElementById('debug-info');       // tekst z main.js (trójkąty, chunki...) przenosimy do okna
         if (dbg) this._dom.info.appendChild(dbg);
+    },
+
+    // ---- Karta gracza (lewy górny róg): głowa z wyglądu postaci, pasek życia i many ----
+    _buildCard() {
+        const c = document.createElement('div');
+        c.id = 'player-card';
+        c.innerHTML = '<div class="pc-face"></div><div class="pc-bars">' +
+            '<div class="pc-bar hp"><div class="pc-fill"></div><div class="pc-txt"></div></div>' +
+            '<div class="pc-bar mana"><div class="pc-fill"></div></div></div>';
+        document.body.appendChild(c);
+        this._card = { root: c, face: c.querySelector('.pc-face'), hp: c.querySelector('.hp .pc-fill'), hpTxt: c.querySelector('.pc-txt'), mana: c.querySelector('.mana .pc-fill') };
+        this.setHp(100, 100);
+        this.setMana(100, 100);       // many jeszcze nic nie zużywa; pasek czeka na czary
+    },
+    setHp(v, max) {
+        if (!this._card) return;
+        const m = max || 100, p = Math.max(0, Math.min(1, v / m));
+        this._card.hp.style.width = (p * 100) + '%';
+        this._card.hpTxt.textContent = Math.round(v) + ' / ' + m;
+    },
+    setMana(v, max) {
+        if (!this._card) return;
+        this._card.mana.style.width = Math.max(0, Math.min(100, v / (max || 100) * 100)) + '%';
+    },
+
+    // Zdjęcie głowy postaci (od przodu, lekko obróconej w prawo): jednorazowy render poza ekranem, bez stałego drugiego kontekstu WebGL
+    refreshPortrait() {
+        if (!this._card || typeof THREE === 'undefined' || typeof Player === 'undefined') return;
+        clearTimeout(this._pt);
+        this._pt = setTimeout(() => this._renderPortrait(), 50);
+    },
+    _renderPortrait() {
+        let renderer = null, av = null;
+        try {
+            const S = 128;
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setClearColor(0x000000, 0);
+            renderer.setPixelRatio(1);
+            renderer.setSize(S, S);
+            const scene = new THREE.Scene();
+            scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+            const dl = new THREE.DirectionalLight(0xffffff, 0.9);
+            dl.position.set(1.5, 3, 4);
+            scene.add(dl);
+            av = Player.create(typeof Appearance !== 'undefined' ? Appearance.current : undefined);
+            av.root.rotation.y = this.config.portraitYaw;       // twarz skręcona w prawo patrzącego
+            scene.add(av.root);
+            av.root.updateWorldMatrix(true, true);
+            const hp = new THREE.Vector3();
+            av.parts.head.getWorldPosition(hp);           // przegub szyi; środek głowy jest o promień wyżej
+            hp.y += Player.config.dims.headR * Player.config.scale;
+            const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 10);
+            cam.position.set(hp.x, hp.y + 0.02, hp.z + this.config.portraitDist);
+            cam.lookAt(hp.x, hp.y - 0.015, hp.z);
+            renderer.render(scene, cam);
+            this._card.face.style.backgroundImage = 'url(' + renderer.domElement.toDataURL('image/png') + ')';
+        } catch (e) { console.warn('Portret gracza:', e && e.message); }
+        if (av && av.dispose) av.dispose();
+        if (renderer) { if (renderer.dispose) renderer.dispose(); if (renderer.forceContextLoss) renderer.forceContextLoss(); }
     },
 
     // Dowolny element informacyjny do okna

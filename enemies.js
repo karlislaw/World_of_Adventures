@@ -142,28 +142,18 @@ const Enemies = {
 
     _buildHud() {
         const st = document.createElement('style');
-        st.textContent = '#hp-bar{position:fixed;top:62px;left:50%;transform:translateX(-50%);width:170px;height:14px;border:2px solid rgba(255,255,255,.7);border-radius:8px;background:rgba(0,0,0,.55);overflow:hidden;z-index:30;display:none;pointer-events:none}' +
-            '#hp-fill{height:100%;width:100%;background:linear-gradient(#e85a45,#b52a1b);transition:width .2s}' +
-            '#hp-text{position:fixed;top:62px;left:50%;transform:translateX(-50%);width:170px;text-align:center;font:bold 10px/14px sans-serif;color:#fff;z-index:31;display:none;pointer-events:none;text-shadow:0 0 3px #000}' +
-            '#hurt-flash{position:fixed;inset:0;background:radial-gradient(transparent 45%,rgba(200,20,10,.55));opacity:0;transition:opacity .35s;pointer-events:none;z-index:29}' +
+        st.textContent = '#hurt-flash{position:fixed;inset:0;background:radial-gradient(transparent 45%,rgba(200,20,10,.55));opacity:0;transition:opacity .35s;pointer-events:none;z-index:29}' +
             '#death-screen{position:fixed;inset:0;background:rgba(120,0,0,.6);opacity:0;transition:opacity .5s;pointer-events:none;z-index:60;display:flex;align-items:center;justify-content:center;color:#fff;font:bold 24px sans-serif;text-align:center;padding:20px}';
         document.head.appendChild(st);
         const mk = (id, parent) => { const d = document.createElement('div'); d.id = id; (parent || document.body).appendChild(d); return d; };
-        this._barEl = mk('hp-bar'); this._fill = document.createElement('div'); this._fill.id = 'hp-fill'; this._barEl.appendChild(this._fill);
-        this._txt = mk('hp-text'); this._hf = mk('hurt-flash'); this._death = mk('death-screen'); this._death.textContent = 'Zostałeś pokonany';
+        this._hf = mk('hurt-flash'); this._death = mk('death-screen'); this._death.textContent = 'Zostałeś pokonany';
     },
     _flash() { if (this._hf) { this._hf.style.opacity = '1'; setTimeout(() => { if (this._hf) this._hf.style.opacity = '0'; }, 220); } },
-    _drawHud() {
-        if (!this._fill) return;
-        this._fill.style.width = Math.max(0, Math.min(100, this.hp / this.maxHp * 100)) + '%';
-        this._txt.textContent = Math.round(this.hp) + ' / ' + this.maxHp;
-    },
+    _drawHud() { if (typeof Hud !== 'undefined') Hud.setHp(this.hp, this.maxHp); },      // pasek życia jest w karcie gracza (hud.js)
 
     // ---------- co klatkę ----------
     update(delta, getHeight) {
         this._t += delta;
-        const show = this.hp < this.maxHp || this._t - this._hurtT < this.config.barSeconds;
-        if (this._barEl && show !== this._shown) { this._shown = show; this._barEl.style.display = this._txt.style.display = show ? 'block' : 'none'; }
         for (let i = this._arrows.length - 1; i >= 0; i--) {
             const a = this._arrows[i];
             a.m.position.x += a.vx * delta; a.m.position.z += a.vz * delta; a.left -= delta;
