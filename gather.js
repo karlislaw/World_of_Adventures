@@ -61,8 +61,7 @@ const Gather = {
         b.addEventListener('click', () => this.attack());
         side.appendChild(b);
         const st = document.createElement('style');
-        st.textContent = '#gather-hit { width: 76px; height: 76px; border-radius: 50%; border-width: 3px; opacity: .5; border-color: rgba(255,255,255,.25); }' +
-            '#gather-hit svg { width: 42px; height: 42px; }' +
+        st.textContent = '#gather-hit { opacity: .5; border-color: rgba(255,255,255,.25); }' +
             '#gather-hit.ready { opacity: 1; border-color: #ffb54a; background: rgba(130,80,20,.85); box-shadow: 0 0 12px rgba(255,181,74,.8); }';
         document.head.appendChild(st);
         this._btn = b;
