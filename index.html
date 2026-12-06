@@ -52,9 +52,9 @@
             border-radius: 50%;
             pointer-events: none;
         }
-        #debug-info {
+        #debug-info {            /* po starcie przenosi go do okna ustawień hud.js; tu tylko na czas ładowania */
             position: absolute;
-            top: 10px;
+            top: 62px;
             left: 10px;
             color: #fff;
             font-size: 12px;
@@ -63,7 +63,6 @@
             border-radius: 4px;
             pointer-events: none;
             z-index: 10;
-            max-width: calc(100% - 86px);   /* miejsce na przycisk plecaka z prawej */
         }
     </style>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -94,6 +93,7 @@
     <script src="crafting.js"></script>
     <script src="gather.js"></script>
     <script src="enemies.js"></script>
+    <script src="hud.js"></script>
     <script src="multiplayer.js"></script>
     <script src="geo_service.js"></script>
     <script src="osm_parser.js"></script>

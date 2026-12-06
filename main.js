@@ -295,6 +295,7 @@ Player.init();
 Auth.init(); Appearance.init();                       // auth.js: zapamiętane logowanie Google (zapis ekwipunku jest per konto)
 Inventory.init();
 Crafting.init();                   // crafting.js: menu wytwarzania (młotek)
+Hud.init();                        // hud.js: koło zębate (informacje, powrót do menu) jako pierwszy przycisk górnego rzędu
 Gather.init();                     // gather.js: przycisk ataku, zamach kamieniem, zbieranie z drzew i krzaków
 
 // =====================================================================
@@ -489,6 +490,7 @@ window.addEventListener('resize', () => {
 // --- Uruchomienie ---
 // Menu (nakładka z przyciskami) i świat startują od razu: świat ładuje się w tle za menu,
 // a przycisk START odblokowuje się, gdy kafelek startowy jest gotowy.
+Menu.onOpen = () => { playerGroup.visible = false; };      // powrót do menu z gry: widać znów tylko krążący świat
 Menu.init(() => {
     Multiplayer.connect();            // serwer multiplayer (jeśli ustawiono adres)
     playerGroup.visible = true;       // koniec menu: postać z gry wraca na scenę, kamera przechodzi pod kontrolę gracza

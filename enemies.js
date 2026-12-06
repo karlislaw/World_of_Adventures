@@ -142,9 +142,9 @@ const Enemies = {
 
     _buildHud() {
         const st = document.createElement('style');
-        st.textContent = '#hp-bar{position:fixed;top:44px;left:50%;transform:translateX(-50%);width:170px;height:14px;border:2px solid rgba(255,255,255,.7);border-radius:8px;background:rgba(0,0,0,.55);overflow:hidden;z-index:30;display:none;pointer-events:none}' +
+        st.textContent = '#hp-bar{position:fixed;top:62px;left:50%;transform:translateX(-50%);width:170px;height:14px;border:2px solid rgba(255,255,255,.7);border-radius:8px;background:rgba(0,0,0,.55);overflow:hidden;z-index:30;display:none;pointer-events:none}' +
             '#hp-fill{height:100%;width:100%;background:linear-gradient(#e85a45,#b52a1b);transition:width .2s}' +
-            '#hp-text{position:fixed;top:44px;left:50%;transform:translateX(-50%);width:170px;text-align:center;font:bold 10px/14px sans-serif;color:#fff;z-index:31;display:none;pointer-events:none;text-shadow:0 0 3px #000}' +
+            '#hp-text{position:fixed;top:62px;left:50%;transform:translateX(-50%);width:170px;text-align:center;font:bold 10px/14px sans-serif;color:#fff;z-index:31;display:none;pointer-events:none;text-shadow:0 0 3px #000}' +
             '#hurt-flash{position:fixed;inset:0;background:radial-gradient(transparent 45%,rgba(200,20,10,.55));opacity:0;transition:opacity .35s;pointer-events:none;z-index:29}' +
             '#death-screen{position:fixed;inset:0;background:rgba(120,0,0,.6);opacity:0;transition:opacity .5s;pointer-events:none;z-index:60;display:flex;align-items:center;justify-content:center;color:#fff;font:bold 24px sans-serif;text-align:center;padding:20px}';
         document.head.appendChild(st);

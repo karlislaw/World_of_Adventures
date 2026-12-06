@@ -48,20 +48,11 @@ const Multiplayer = {
         if (typeof Auth !== 'undefined') Auth.onChange((u) => { if (!u) this.disconnect(); });   // wylogowanie = koniec sesji na serwerze
     },
 
-    _buildHud() {
-        if (typeof document === 'undefined' || this._hud) return;
-        const el = document.createElement('div');
-        el.id = 'mp-status';
-        el.style.cssText = 'position:fixed;left:10px;top:10px;z-index:9;padding:3px 8px;border-radius:8px;' +
-            'background:rgba(0,0,0,.45);color:#fff;font:12px sans-serif;display:none;pointer-events:none';
-        document.body.appendChild(el);
-        this._hud = el;
-    },
-
+    // Komunikaty o serwerze pokazuje okno ustawień (hud.js: koło zębate); tu nic nie rysujemy na ekranie
+    _buildHud() { this._hud = this._hud || true; },
     _setHud(text) {
-        if (!this._hud) return;
-        this._hud.style.display = text ? 'block' : 'none';
-        this._hud.textContent = text || '';
+        this._status = text || '';
+        if (typeof Hud !== 'undefined') Hud.setStatus(this._status);
     },
 
     _loadClient(url) {

@@ -210,6 +210,7 @@ const Menu = {
         document.body.classList.add('menu-open');
         this._ensurePreview();
         this._resizePreview();
+        if (this.onOpen) this.onOpen();
     },
 
     close() {
