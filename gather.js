@@ -73,13 +73,20 @@ const Gather = {
         if (Inventory.isOpen || (typeof Crafting !== 'undefined' && Crafting.isOpen)) return false;
         const weapon = typeof Inventory !== 'undefined' ? Inventory.getWeapon() : null;
         if (!weapon) { Inventory.toast('Weź kamień do prawej ręki (plecak)'); return false; }
-        const p = this._player.position;
-        this._target = Plants.nearestHittable(p, this.config.reach, this._player.rotation.y)
-            || (typeof Enemies !== 'undefined' && Enemies.targetNear(p, 2.4)) || null;      // wilk: tylko obrót w jego stronę, trafienie liczy serwer
+        const p = this._player.position, rot = this._player.rotation.y;
+        this._weapon = weapon;
+        this._target = this._findTarget(weapon, p, rot);
         this._t = 0;
         this._hitDone = false;
         if (typeof Multiplayer !== 'undefined') Multiplayer.sendAttack();   // inni gracze zobaczą zamach
         return true;
+    },
+
+    // Cel zamachu: łuk celuje tylko w wilki (stożek przed graczem), reszta broni: rośliny, a gdy ich nie ma, wilk w zasięgu broni
+    _findTarget(weapon, p, rot) {
+        const En = typeof Enemies !== 'undefined' ? Enemies : null;
+        if (weapon && weapon.ranged) return (En && En.targetNear(p, weapon.ranged, rot, 0.6)) || null;
+        return Plants.nearestHittable(p, this.config.reach, rot) || (En && En.targetNear(p, weapon && weapon.reach ? weapon.reach : 2.4)) || null;
     },
 
     // Wołać co klatkę, PO avatar.update(): nakłada zamach i obsługuje trafienie
@@ -91,7 +98,8 @@ const Gather = {
         this._scanT += delta;
         if (this._scanT >= this.config.scanEvery && this._btn) {
             this._scanT = 0;
-            const ok = !!(Inventory.getWeapon() && (Plants.nearestHittable(pl.position, this.config.reach, pl.rotation.y) || (typeof Enemies !== 'undefined' && Enemies.targetNear(pl.position, 2.6))));
+            const wp = Inventory.getWeapon();
+            const ok = !!(wp && this._findTarget(wp, pl.position, pl.rotation.y));
             this._btn.classList.toggle('ready', ok);
         }
         if (this._t < 0) return;
@@ -167,6 +175,8 @@ const Gather = {
 
     _onHit() {
         const tgt = this._target;
+        const wp = this._weapon;
+        if (wp && wp.ranged && typeof Enemies !== 'undefined') Enemies.spawnArrow(this._player.position, this._player.rotation.y, wp.ranged);
         if (!tgt || tgt.kind === 'wolf') return;
         // sprawdź jeszcze raz zasięg (gracz mógł odejść w trakcie zamachu)
         const p = this._player.position;

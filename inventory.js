@@ -97,7 +97,66 @@ const Inventory = {
             slots: [],
             stack: 20,
             icon: '<svg viewBox="0 0 40 40"><path d="M8 10 C14 6 26 6 32 10 C36 16 35 24 31 30 C28 35 24 33 20 36 C16 33 12 35 9 30 C5 24 4 16 8 10 Z" fill="#7b7468" stroke="#3a352d" stroke-width="2" stroke-linejoin="round"/><path d="M12 14 C17 11 23 11 28 14 C30 19 29 24 26 28 C23 30 17 30 14 28 C11 24 10 19 12 14 Z" fill="#9a9284"/><path d="M15 18 L18 22 M22 17 L25 21 M18 25 L22 27" stroke="#5f594e" stroke-width="2" stroke-linecap="round"/></svg>'
+        },
+        spear: {
+            name: 'Włócznia',
+            desc: 'Długi kij z kamiennym grotem. Najlepsza broń do walki w zwarciu (obrażenia 10, większy zasięg). Trzymana w prawej ręce.',
+            slots: ['handR'],
+            stack: 1,
+            weapon: { slot: 'handR', damage: 10, reach: 3.2 },
+            icon: '<svg viewBox="0 0 40 40"><path d="M7 34 L29 12" stroke="#3b2814" stroke-width="5" stroke-linecap="round"/><path d="M7 34 L29 12" stroke="#9a6a3a" stroke-width="3" stroke-linecap="round"/><path d="M27 8 L34 6 L32 13 L26 15 Z" fill="#9b978d" stroke="#3d3a36" stroke-width="2" stroke-linejoin="round"/><path d="M13 28 L17 32" stroke="#a9b45a" stroke-width="2.5" stroke-linecap="round"/></svg>',
+            held() { return Inventory._heldTool('spear'); }
+        },
+        axe: {
+            name: 'Siekiera',
+            desc: 'Kamienny topór na kiju. Z drzew zbierasz dwa razy więcej. Obrażenia 8. Trzymana w prawej ręce.',
+            slots: ['handR'],
+            stack: 1,
+            weapon: { slot: 'handR', damage: 8, reach: 2.4, tool: 'tree' },
+            icon: '<svg viewBox="0 0 40 40"><path d="M9 33 L28 9" stroke="#3b2814" stroke-width="5" stroke-linecap="round"/><path d="M9 33 L28 9" stroke="#9a6a3a" stroke-width="3" stroke-linecap="round"/><path d="M22 6 L33 10 L32 22 L26 20 L24 14 Z" fill="#8c887f" stroke="#3d3a36" stroke-width="2" stroke-linejoin="round"/><path d="M15 25 L20 28" stroke="#a9b45a" stroke-width="2.5" stroke-linecap="round"/></svg>',
+            held() { return Inventory._heldTool('axe'); }
+        },
+        pickaxe: {
+            name: 'Kilof',
+            desc: 'Kamienne ostrze na kiju. Z kamieni zbierasz dwa razy więcej. Obrażenia 6. Trzymany w prawej ręce.',
+            slots: ['handR'],
+            stack: 1,
+            weapon: { slot: 'handR', damage: 6, reach: 2.4, tool: 'stone' },
+            icon: '<svg viewBox="0 0 40 40"><path d="M9 33 L26 14" stroke="#3b2814" stroke-width="5" stroke-linecap="round"/><path d="M9 33 L26 14" stroke="#9a6a3a" stroke-width="3" stroke-linecap="round"/><path d="M12 12 C18 6 30 8 35 16 L31 17 C27 12 20 11 16 14 Z" fill="#8c887f" stroke="#3d3a36" stroke-width="2" stroke-linejoin="round"/><path d="M15 26 L19 29" stroke="#a9b45a" stroke-width="2.5" stroke-linecap="round"/></svg>',
+            held() { return Inventory._heldTool('pickaxe'); }
+        },
+        bow: {
+            name: 'Łuk',
+            desc: 'Prosty łuk ze skórzanym uchwytem. Strzela bez końca na dystans ok. 15 m (obrażenia 8). Trzymany w prawej ręce.',
+            slots: ['handR'],
+            stack: 1,
+            weapon: { slot: 'handR', damage: 8, ranged: 15 },
+            icon: '<svg viewBox="0 0 40 40"><path d="M12 5 C30 10 30 30 12 35" stroke="#3b2814" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M12 5 C30 10 30 30 12 35" stroke="#9a6a3a" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M12 5 L12 35" stroke="#e8e0cc" stroke-width="1.2"/><rect x="22" y="17" width="5" height="6" rx="1" fill="#6b5b4a"/></svg>',
+            held() { return Inventory._heldTool('bow'); }
         }
+    },
+
+    // Prosty model trzymanego narzędzia z brył (układ dłoni jak w kamieniu; kształt do dopracowania)
+    _heldTool(kind) {
+        const g = new THREE.Group(), wood = this._woodMat || (this._woodMat = new THREE.MeshLambertMaterial({ color: 0x8a5e32 })),
+            stoneM = this._stoneMat, fur = this._furMat || (this._furMat = new THREE.MeshLambertMaterial({ color: 0x6b5b4a }));
+        const part = (geo, mat, sx, sy, sz, x, y, z, rx) => { const m = new THREE.Mesh(geo, mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); if (rx) m.rotation.x = rx; g.add(m); return m; };
+        const box = this._boxGeo || (this._boxGeo = new THREE.BoxGeometry(1, 1, 1)), cone = this._coneGeo || (this._coneGeo = new THREE.ConeGeometry(0.5, 1, 4));
+        if (kind === 'bow') {
+            part(box, wood, 0.03, 0.44, 0.03, 0, 0.21, -0.03, -0.35);        // górne ramię (końce odchylone do cięciwy)
+            part(box, wood, 0.03, 0.44, 0.03, 0, -0.21, -0.03, 0.35);        // dolne ramię
+            part(box, fur, 0.045, 0.12, 0.045, 0, 0, 0);                     // skórzany uchwyt
+            part(box, stoneM || wood, 0.006, 0.8, 0.006, 0, 0, -0.17);       // cięciwa
+            g.position.set(0, -0.1, 0.1);
+            return g;
+        }
+        part(box, wood, 0.03, 0.9, 0.03, 0, 0.25, 0);                                        // trzonek
+        if (kind === 'spear') { part(box, wood, 0.03, 1.5, 0.03, 0, 0.45, 0); part(cone, stoneM || wood, 0.07, 0.2, 0.07, 0, 1.25, 0); }
+        if (kind === 'axe') part(box, stoneM || wood, 0.05, 0.16, 0.2, 0, 0.62, 0.08);
+        if (kind === 'pickaxe') part(box, stoneM || wood, 0.04, 0.07, 0.42, 0, 0.66, 0);
+        g.rotation.x = Math.PI / 2 - 0.6;           // trzonek skierowany do przodu i lekko w górę
+        g.position.set(0, -0.12, 0.05);
+        return g;
     },
 
     // =================================================================
@@ -163,7 +222,7 @@ const Inventory = {
     // Aktualna broń (z prawej ręki) albo null: { id, damage }. Pod przyszłą walkę.
     getWeapon() {
         const id = this.equip.handR, it = id && this.items[id];
-        return it && it.weapon && it.weapon.slot === 'handR' ? { id, damage: it.weapon.damage } : null;
+        return it && it.weapon && it.weapon.slot === 'handR' ? { id, damage: it.weapon.damage, reach: it.weapon.reach || 2.4, ranged: it.weapon.ranged || 0, tool: it.weapon.tool || '' } : null;
     },
 
     count(id) {
@@ -171,6 +230,17 @@ const Inventory = {
         for (const c of this.grid) if (c && c.id === id) n += c.count;
         for (const k of Object.keys(this.equip)) if (this.equip[k] === id) n++;
         return n;
+    },
+
+    // Wytwarza przedmiot (receptury: InventoryCore.recipes). W grze sieciowej serwer sprawdza to samo i odsyła prawdziwy stan.
+    craft(recipeId) {
+        const r = InventoryCore.craft(this, this.items, recipeId);
+        if (!r.ok) { this.toast(r.reason === 'full' ? 'Plecak jest pełny' : 'Brakuje materiałów'); return false; }
+        this._changed();
+        this._sendOp('craft', recipeId);
+        const out = InventoryCore.recipes[recipeId].out;
+        this.toast('Wykonano: ' + this.items[out.id].name);
+        return true;
     },
 
     // Czy jest miejsce na jedną sztukę (logika wspólna z serwerem: inventory_core.js)

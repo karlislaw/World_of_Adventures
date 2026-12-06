@@ -10,6 +10,44 @@
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const InventoryCore = {
 
+    // Receptury (wspólne dla gry i serwera): in = ile czego z PLECAKA (nie z dłoni), out = wynik
+    recipes: {
+        spear:   { in: { stick: 3, fibre: 2, stone: 1 }, out: { id: 'spear', n: 1 } },
+        axe:     { in: { stick: 2, fibre: 2, stone: 2 }, out: { id: 'axe', n: 1 } },
+        pickaxe: { in: { stick: 2, fibre: 2, stone: 3 }, out: { id: 'pickaxe', n: 1 } },
+        bow:     { in: { stick: 3, fibre: 4, pelt: 1 }, out: { id: 'bow', n: 1 } }
+    },
+
+    // Ile sztuk przedmiotu leży w siatce plecaka
+    gridCount(state, id) {
+        let n = 0;
+        for (const c of state.grid) if (c && c.id === id) n += c.count;
+        return n;
+    },
+
+    // Wytwarza przedmiot wg receptury. Wszystko albo nic. Zwraca { ok, reason: 'bad'|'missing'|'full' }
+    craft(state, items, recipeId) {
+        if (typeof recipeId !== 'string' || !has(this.recipes, recipeId)) return { ok: false, reason: 'bad' };
+        const r = this.recipes[recipeId];
+        for (const id of Object.keys(r.in)) if (this.gridCount(state, id) < r.in[id]) return { ok: false, reason: 'missing' };
+        const backup = state.grid.map((c) => c ? { id: c.id, count: c.count } : null);
+        for (const id of Object.keys(r.in)) {
+            let left = r.in[id];
+            for (let i = state.grid.length - 1; i >= 0 && left > 0; i--) {      // najpierw z końca siatki
+                const c = state.grid[i];
+                if (!c || c.id !== id) continue;
+                const t = Math.min(left, c.count);
+                c.count -= t; left -= t;
+                if (c.count <= 0) state.grid[i] = null;
+            }
+        }
+        if (this.add(state, items, r.out.id, r.out.n) < r.out.n) {
+            for (let i = 0; i < backup.length; i++) state.grid[i] = backup[i];
+            return { ok: false, reason: 'full' };
+        }
+        return { ok: true };
+    },
+
     create(cells, slotIds) {
         const equip = {};
         for (const s of slotIds) equip[s] = null;

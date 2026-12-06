@@ -6,7 +6,7 @@
 const Enemies = {
     config: { interp: 10, maxWolves: 12, hurtFlash: 0.35, barSeconds: 6 },
 
-    _scene: null, _player: null, _wolves: new Map(),
+    _scene: null, _player: null, _wolves: new Map(), _arrows: [],
     hp: 100, maxHp: 100, _hurtT: -99, _t: 0, _shown: false,
 
     init(scene, player) {
@@ -98,13 +98,29 @@ const Enemies = {
     clear() { for (const id of Array.from(this._wolves.keys())) this._remove(id); },
 
     // Najbliższy wilk w zasięgu (do obrotu gracza w stronę celu): { x, z, r, kind:'wolf' } albo null
-    targetNear(pos, range) {
+    // rot + cone (opcjonalnie): tylko wilki w stożku przed graczem (łuk)
+    targetNear(pos, range, rot, cone) {
         let best = null, bd = range;
         for (const w of this._wolves.values()) {
-            const d = Math.hypot(w.group.position.x - pos.x, w.group.position.z - pos.z);
+            const dx = w.group.position.x - pos.x, dz = w.group.position.z - pos.z, d = Math.hypot(dx, dz);
+            if (cone && d > 0.5) {
+                const ang = Math.acos(Math.max(-1, Math.min(1, (dx * Math.sin(rot) + dz * Math.cos(rot)) / d)));
+                if (ang > cone) continue;
+            }
             if (d < bd) { bd = d; best = { x: w.group.position.x, z: w.group.position.z, r: 0, kind: 'wolf' }; }
         }
         return best;
+    },
+
+    // Strzała z łuku (tylko wygląd - trafienie liczy serwer): leci przed siebie ok. 15 m
+    spawnArrow(pos, rot, range) {
+        if (!this._scene) return;
+        const m = new THREE.Mesh(this._geo.box, this._mat.light);
+        m.scale.set(0.03, 0.03, 0.6);
+        m.position.set(pos.x, pos.y + 1.1, pos.z);
+        m.rotation.y = rot;
+        this._scene.add(m);
+        this._arrows.push({ m, vx: Math.sin(rot) * 45, vz: Math.cos(rot) * 45, left: (range || 15) / 45 });
     },
 
     // ---------- życie gracza ----------
@@ -148,6 +164,11 @@ const Enemies = {
         this._t += delta;
         const show = this.hp < this.maxHp || this._t - this._hurtT < this.config.barSeconds;
         if (this._barEl && show !== this._shown) { this._shown = show; this._barEl.style.display = this._txt.style.display = show ? 'block' : 'none'; }
+        for (let i = this._arrows.length - 1; i >= 0; i--) {
+            const a = this._arrows[i];
+            a.m.position.x += a.vx * delta; a.m.position.z += a.vz * delta; a.left -= delta;
+            if (a.left <= 0) { this._scene.remove(a.m); this._arrows.splice(i, 1); }
+        }
         const k = Math.min(1, delta * this.config.interp);
         for (const w of this._wolves.values()) {
             const g = w.group, u = g.userData;
