@@ -440,6 +440,9 @@ const Menu = {
             .mm-body { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; padding: 0 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
             .mm-status { flex: none; min-height: 18px; max-width: 520px; padding: 4px 16px 10px; font-size: 13px; text-align: center; color: #cfe8d6; text-shadow: 0 1px 3px rgba(0,0,0,.9); word-break: break-word; }
             .mm-status.err { color: #ff9a8a; }
+            .mm-back { position: absolute; top: 10px; left: 10px; width: 40px; height: 40px; border-radius: 10px; border: 2px solid rgba(255,255,255,.4); background: rgba(20,28,34,.6);
+                color: #fff; font-size: 22px; padding: 0; touch-action: manipulation; cursor: pointer; display: none; }
+            #main-menu-overlay[data-screen=chars] .mm-back { display: block; }
             .mm-full { position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; border-radius: 10px; border: 2px solid rgba(255,255,255,.4); background: rgba(20,28,34,.6);
                 color: #fff; font-size: 20px; padding: 0; touch-action: manipulation; cursor: pointer; }
             .mm-btn { width: 100%; max-width: 260px; padding: 14px 0; margin: 8px 0; font-size: 16px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; border-radius: 8px;
@@ -505,7 +508,7 @@ const Menu = {
 
         const overlay = document.createElement('div');
         overlay.id = 'main-menu-overlay';
-        overlay.innerHTML = '<div class="mm-title"></div><button class="mm-full" aria-label="Pełny ekran">⛶</button><div class="mm-body"></div><div class="mm-status"></div><div class="mm-modal"></div>';
+        overlay.innerHTML = '<div class="mm-title"></div><button class="mm-back" aria-label="Wstecz">←</button><button class="mm-full" aria-label="Pełny ekran">⛶</button><div class="mm-body"></div><div class="mm-status"></div><div class="mm-modal"></div>';
         document.body.appendChild(overlay);
 
         // obracana postać: jeden element przenoszony między ekranami (płótno 3D rysuje się w nim)
@@ -513,6 +516,7 @@ const Menu = {
         view.className = 'mm-stage';
         view.innerHTML = '<div class="mm-nick"></div><div class="mm-hint">↔ Przeciągnij, aby obrócić postać</div>';
 
+        overlay.querySelector('.mm-back').addEventListener('click', () => this._go('account'));
         overlay.querySelector('.mm-full').addEventListener('click', () => {
             if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch((err) => console.warn('Błąd włączenia pełnego ekranu:', err));
             else if (document.exitFullscreen) document.exitFullscreen();

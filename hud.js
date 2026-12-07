@@ -38,6 +38,7 @@ const Hud = {
             @media (min-aspect-ratio: 1/1) { #side-btns { max-width: calc(100vw - 260px); } }
             #side-btns > * { direction: ltr; }
             #gear-btn { grid-row: 1; grid-column: 1; }
+            #sheet-btn { }
             #map-btn { grid-row: 2; grid-column: 1; border-radius: 50% !important; }
             body.menu-open #map-win { display: none !important; }
             #map-win { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
@@ -106,11 +107,20 @@ const Hud = {
             '<div class="hp-head"><span>Ustawienia i informacje</span><button class="hp-x" aria-label="Zamknij">×</button></div>' +
             '<div class="hp-sec">Serwer</div><div class="hp-box hp-status"></div>' +
             '<div class="hp-sec">Informacje o grze</div><div class="hp-box hp-info"></div>' +
+            '<button class="hp-btn hp-full">Pełny ekran</button>' +
             '<button class="hp-btn hp-menu">Powrót do menu</button></div>';
         document.body.appendChild(p);
         p.addEventListener('click', (e) => { if (e.target === p) this.close(); });
         p.querySelector('.hp-x').addEventListener('click', () => this.close());
         p.querySelector('.hp-menu').addEventListener('click', () => this.toMenu());
+        const fs = p.querySelector('.hp-full'), root = document.documentElement;
+        const paint = () => { fs.textContent = document.fullscreenElement ? 'Wyjdź z pełnego ekranu' : 'Pełny ekran'; };
+        if (!root.requestFullscreen) fs.style.display = 'none';      // np. iPhone/Safari nie wspiera
+        fs.addEventListener('click', () => {
+            if (!document.fullscreenElement) root.requestFullscreen().catch((e) => console.warn('Pełny ekran:', e));
+            else if (document.exitFullscreen) document.exitFullscreen();
+        });
+        document.addEventListener('fullscreenchange', paint);
         this._dom = { panel: p, status: p.querySelector('.hp-status'), info: p.querySelector('.hp-info') };
         const dbg = document.getElementById('debug-info');       // tekst z main.js (trójkąty, chunki...) przenosimy do okna
         if (dbg) this._dom.info.appendChild(dbg);
@@ -131,10 +141,12 @@ const Hud = {
     setHp(v, max) {
         if (!this._card) return;
         const m = max || 100, p = Math.max(0, Math.min(1, v / m));
+        this.hp = v; this.hpMax = m;
         this._card.hp.style.width = (p * 100) + '%';
         this._card.hpTxt.textContent = Math.round(v) + ' / ' + m;
     },
     setMana(v, max) {
+        this.mana = v; this.manaMax = max || 100;
         if (!this._card) return;
         this._card.mana.style.width = Math.max(0, Math.min(100, v / (max || 100) * 100)) + '%';
     },
@@ -194,6 +206,7 @@ const Hud = {
         if (!this._dom) return;
         if (typeof Inventory !== 'undefined' && Inventory.isOpen) Inventory.close();
         if (typeof Crafting !== 'undefined' && Crafting.isOpen) Crafting.close();
+        if (typeof Sheet !== 'undefined' && Sheet.isOpen) Sheet.close();
         this.isOpen = true; this._dom.panel.classList.add('open');
     },
     close() { this.isOpen = false; if (this._dom) this._dom.panel.classList.remove('open'); },
@@ -220,7 +233,7 @@ const MapWin = {
         this._el = e;
     },
     toggle() { this.isOpen ? this.close() : this.open(); },
-    open() { this._build(); this.isOpen = true; this._el.classList.add('open'); },
+    open() { this._build(); if (typeof Sheet !== 'undefined' && Sheet.isOpen) Sheet.close(); this.isOpen = true; this._el.classList.add('open'); },
     close() { this.isOpen = false; if (this._el) this._el.classList.remove('open'); }
 };
 if (typeof module !== 'undefined') module.exports = Hud;

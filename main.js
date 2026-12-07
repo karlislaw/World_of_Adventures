@@ -296,6 +296,7 @@ Auth.init(); Appearance.init();                       // auth.js: zapamiętane l
 Inventory.init();
 Crafting.init();                   // crafting.js: menu wytwarzania (młotek)
 Hud.init();                        // hud.js: koło zębate (informacje, powrót do menu) jako pierwszy przycisk górnego rzędu
+Sheet.init();                      // charsheet.js: karta postaci (przycisk funkcyjny)
 Gather.init();                     // gather.js: przycisk ataku, zamach kamieniem, zbieranie z drzew i krzaków
 
 // =====================================================================
