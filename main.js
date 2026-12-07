@@ -492,7 +492,6 @@ window.addEventListener('resize', () => {
 // a przycisk START odblokowuje się, gdy kafelek startowy jest gotowy.
 Menu.onOpen = () => { playerGroup.visible = false; };      // powrót do menu z gry: widać znów tylko krążący świat
 Menu.init(() => {
-    Multiplayer.connect();            // serwer multiplayer (jeśli ustawiono adres)
     playerGroup.visible = true;       // koniec menu: postać z gry wraca na scenę, kamera przechodzi pod kontrolę gracza
     Hud.refreshPortrait();            // karta gracza: głowa z aktualnego wyglądu
     console.log("Gra rozpoczęta!");

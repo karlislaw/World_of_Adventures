@@ -11,6 +11,8 @@ const Hud = {
     _dom: null,
     _status: '',
 
+    ICON_COMPASS: '<svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><circle cx="16" cy="16" r="12.5" fill="rgba(255,255,255,.12)"/>' +
+        '<path d="M16 5.5 L19.5 16 L12.5 16 Z" fill="#ff5a4a" stroke="none"/><path d="M16 26.5 L19.5 16 L12.5 16 Z" fill="rgba(255,255,255,.75)" stroke="none"/></svg>',
     ICON_GEAR: '<svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">' +
         '<circle cx="16" cy="16" r="4.5"/>' +
         '<path d="M14 3.5h4l.7 3.3 2.2.9 2.8-1.9 2.8 2.8-1.9 2.8.9 2.2 3.3.7v4l-3.3.7-.9 2.2 1.9 2.8-2.8 2.8-2.8-1.9-2.2.9-.7 3.3h-4l-.7-3.3-2.2-.9-2.8 1.9-2.8-2.8 1.9-2.8-.9-2.2-3.3-.7v-4l3.3-.7.9-2.2-1.9-2.8 2.8-2.8 2.8 1.9 2.2-.9z" fill="rgba(255,255,255,.14)"/></svg>',
@@ -31,6 +33,20 @@ const Hud = {
         const css = document.createElement('style');
         css.textContent = `
             #gear-btn { position: relative; }
+            /* przyciski funkcyjne: siatka od prawej; kółko zębate (1. rząd) i kompas (2. rząd) w skrajnej prawej kolumnie, reszta zawija się do drugiego rzędu (w pionie) */
+            #side-btns { display: grid !important; direction: rtl; grid-template-columns: repeat(auto-fill, 40px); grid-auto-rows: 40px; gap: 8px; justify-content: start; max-width: calc(100vw - 205px); }
+            @media (min-aspect-ratio: 1/1) { #side-btns { max-width: calc(100vw - 260px); } }
+            #side-btns > * { direction: ltr; }
+            #gear-btn { grid-row: 1; grid-column: 1; }
+            #map-btn { grid-row: 2; grid-column: 1; border-radius: 50% !important; }
+            body.menu-open #map-win { display: none !important; }
+            #map-win { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+            #map-win.open { display: flex; }
+            #map-win .mw-card { width: min(92vw, 520px); height: min(80vh, 520px); box-sizing: border-box; display: flex; flex-direction: column; border-radius: 12px;
+                background: rgba(20,28,34,.96); border: 2px solid rgba(255,255,255,.3); color: #fff; font-family: sans-serif; }
+            #map-win .mw-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; font-weight: bold; border-bottom: 1px solid rgba(255,255,255,.2); }
+            #map-win .mw-x { width: 36px; height: 36px; font-size: 22px; border-radius: 8px; border: 2px solid rgba(255,255,255,.35); background: transparent; color: #fff; cursor: pointer; }
+            #map-win .mw-body { flex: 1; display: flex; align-items: center; justify-content: center; color: #9fb0c0; font-size: 14px; }
             #gear-btn .dot { position: absolute; right: 3px; top: 3px; width: 9px; height: 9px; border-radius: 50%; background: #888; border: 1px solid rgba(0,0,0,.6); display: none; }
             #gear-btn.ok .dot { display: block; background: #5fe08a; }
             #gear-btn.warn .dot { display: block; background: #ffb54a; }
@@ -48,6 +64,7 @@ const Hud = {
             #player-card { position: fixed; left: 8px; top: 10px; z-index: 19; display: flex; align-items: center; gap: 8px; pointer-events: none; }
             #player-card .pc-face { width: 54px; height: 54px; border-radius: 50%; box-sizing: border-box; border: 2px solid rgba(255,255,255,.55); background: rgba(20,28,34,.72) center / cover no-repeat; flex: none; }
             #player-card .pc-bars { width: 108px; display: flex; flex-direction: column; gap: 5px; }
+            #player-card .pc-nick { font: bold 13px/14px sans-serif; color: #fff; text-shadow: 0 1px 3px #000, 0 0 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: -1px; }
             #player-card .pc-bar { position: relative; height: 15px; box-sizing: border-box; border: 2px solid rgba(255,255,255,.6); border-radius: 8px; background: rgba(0,0,0,.55); overflow: hidden; }
             #player-card .pc-bar.mana { height: 11px; }
             #player-card .pc-fill { height: 100%; width: 100%; transition: width .25s; }
@@ -72,6 +89,14 @@ const Hud = {
         b.addEventListener('click', () => this.toggle());
         side.insertBefore(b, side.firstChild);
         this._btn = b;
+        // kompas (minimapa): jedyny okrągły przycisk funkcyjny, tuż pod kołem zębatym; klik otwiera okno mapy
+        const m = document.createElement('button');
+        m.id = 'map-btn';
+        m.className = 'side-btn';
+        m.setAttribute('aria-label', 'Mapa');
+        m.innerHTML = this.ICON_COMPASS;
+        m.addEventListener('click', () => MapWin.toggle());
+        side.appendChild(m);
     },
 
     _buildPanel() {
@@ -95,11 +120,11 @@ const Hud = {
     _buildCard() {
         const c = document.createElement('div');
         c.id = 'player-card';
-        c.innerHTML = '<div class="pc-face"></div><div class="pc-bars">' +
+        c.innerHTML = '<div class="pc-face"></div><div class="pc-bars"><div class="pc-nick"></div>' +
             '<div class="pc-bar hp"><div class="pc-fill"></div><div class="pc-txt"></div></div>' +
             '<div class="pc-bar mana"><div class="pc-fill"></div></div></div>';
         document.body.appendChild(c);
-        this._card = { root: c, face: c.querySelector('.pc-face'), hp: c.querySelector('.hp .pc-fill'), hpTxt: c.querySelector('.pc-txt'), mana: c.querySelector('.mana .pc-fill') };
+        this._card = { root: c, face: c.querySelector('.pc-face'), hp: c.querySelector('.hp .pc-fill'), hpTxt: c.querySelector('.pc-txt'), nick: c.querySelector('.pc-nick'), mana: c.querySelector('.mana .pc-fill') };
         this.setHp(100, 100);
         this.setMana(100, 100);       // many jeszcze nic nie zużywa; pasek czeka na czary
     },
@@ -116,6 +141,7 @@ const Hud = {
 
     // Zdjęcie głowy postaci (od przodu, lekko obróconej w prawo): jednorazowy render poza ekranem, bez stałego drugiego kontekstu WebGL
     refreshPortrait() {
+        if (this._card && this._card.nick) this._card.nick.textContent = (typeof Multiplayer !== 'undefined' && Multiplayer.nick) || '';
         if (!this._card || typeof THREE === 'undefined' || typeof Player === 'undefined') return;
         clearTimeout(this._pt);
         this._pt = setTimeout(() => this._renderPortrait(), 50);
@@ -174,7 +200,27 @@ const Hud = {
 
     toMenu() {
         this.close();
-        if (typeof Menu !== 'undefined') Menu.open();
+        if (typeof MapWin !== 'undefined') MapWin.close();
+        if (typeof Multiplayer !== 'undefined' && Multiplayer.leaveChar) Multiplayer.leaveChar();
+        if (typeof Menu !== 'undefined') Menu.open('chars');
     }
+};
+
+// Okno mapy (na razie puste; zawartość minimapy później)
+const MapWin = {
+    isOpen: false,
+    _build() {
+        if (this._el) return;
+        const e = document.createElement('div');
+        e.id = 'map-win';
+        e.innerHTML = '<div class="mw-card"><div class="mw-head"><span>Mapa</span><button class="mw-x" aria-label="Zamknij">×</button></div><div class="mw-body">Mapa pojawi się tutaj.</div></div>';
+        document.body.appendChild(e);
+        e.addEventListener('click', (ev) => { if (ev.target === e) this.close(); });
+        e.querySelector('.mw-x').addEventListener('click', () => this.close());
+        this._el = e;
+    },
+    toggle() { this.isOpen ? this.close() : this.open(); },
+    open() { this._build(); this.isOpen = true; this._el.classList.add('open'); },
+    close() { this.isOpen = false; if (this._el) this._el.classList.remove('open'); }
 };
 if (typeof module !== 'undefined') module.exports = Hud;

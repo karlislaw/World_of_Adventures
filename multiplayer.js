@@ -19,8 +19,11 @@ const Multiplayer = {
     },
 
     connected: false,
-    cloudReady: false,            // true po wczytaniu profilu z serwera: wtedy zmiany ekwipunku i wyglądu trafiają na konto
-    _profileWaiters: [],
+    playing: false,               // true, gdy gracz wszedł do gry wybraną postacią (char_play); dopiero wtedy wysyłamy stan i widzimy świat
+    charId: '', nick: '',         // aktywna postać
+    chars: [], maxChars: 3,       // lista postaci konta (z serwera)
+    _connWaiters: [],
+    _rpc: {},                     // op -> { resolve, reject, timer }: oczekujące odpowiedzi na operacje na postaciach
     invAuth: false,               // serwer prowadzi ekwipunek (dostaliśmy 'inv_state'); wtedy wysyłamy tylko operacje
     _opSent: 0,
     _worldOk: false,              // serwer potwierdził wspólny stan świata (dostaliśmy listę 'ents')
@@ -44,7 +47,6 @@ const Multiplayer = {
     init(scene, playerGroup, geo) {
         this._scene = scene; this._player = playerGroup; this._geo = geo;
         this._buildHud();
-        if (typeof Appearance !== 'undefined') Appearance.onChange(() => { if (!Appearance._fromServer) this.sendLook(); });
         if (typeof Auth !== 'undefined') Auth.onChange((u) => { if (!u) this.disconnect(); });   // wylogowanie = koniec sesji na serwerze
     },
 
@@ -68,10 +70,25 @@ const Multiplayer = {
         return this._scriptPromise;
     },
 
-    // Wołać po kliknięciu START (gest użytkownika jest potrzebny do odnowienia tokenu Google)
+    // Obietnica: połączono z serwerem (po zalogowaniu; Render po uśpieniu budzi się do ~1 min). Odrzucenie: 'auth' | 'offline' | 'no_server'
+    ensureConnected() {
+        if (this._socket && this.connected) return Promise.resolve();
+        if (!this.serverUrl()) return Promise.reject(new Error('no_server'));
+        return new Promise((resolve, reject) => {
+            const w = { resolve, reject, timer: setTimeout(() => { this._connWaiters = this._connWaiters.filter(x => x !== w); reject(new Error('offline')); }, this.config.loadTimeoutMs + 5000) };
+            this._connWaiters.push(w);
+            this.connect();
+        });
+    },
+    _settleConn(err) {
+        const list = this._connWaiters; this._connWaiters = [];
+        for (const w of list) { clearTimeout(w.timer); if (err) w.reject(new Error(err)); else w.resolve(); }
+    },
+
+    // Wołać z kliknięcia (gest użytkownika jest potrzebny do odnowienia tokenu Google po przeładowaniu strony)
     connect() {
         const url = this.serverUrl();
-        if (!url || this._socket || this._connecting || !this._scene) return;
+        if (!url || this._socket || this._connecting) return;
         this._connecting = true;
         this._setHud('Łączenie z serwerem… (pierwsze uruchomienie może potrwać ok. minuty)');
         const tokenP = (typeof Auth !== 'undefined') ? Auth.refreshToken() : Promise.resolve(null);   // start okienka od razu, w trakcie kliknięcia
@@ -87,10 +104,10 @@ const Multiplayer = {
                 }),
                 reconnection: true, reconnectionDelay: 2000, reconnectionDelayMax: 15000
             });
-            sock.on('connect', () => { this.connected = true; this._refreshHud(); });
-            sock.on('disconnect', () => { this.connected = false; this.cloudReady = false; this._worldOk = false; this.invAuth = false; this._opSent = 0; this._failPending(); this._clearRemote(); if (typeof Enemies !== 'undefined') Enemies.clear(); this._setHud('Rozłączono, łączę ponownie…'); });
+            sock.on('connect', () => { this.connected = true; this._refreshHud(); this._settleConn(); });
+            sock.on('disconnect', () => { this.connected = false; this.playing = false; this._worldOk = false; this.invAuth = false; this._opSent = 0; this._failPending(); this._clearRemote(); if (typeof Enemies !== 'undefined') Enemies.clear(); this._setHud('Rozłączono, łączę ponownie…'); });
             sock.on('connect_error', (e) => {
-                if (e && e.message === 'auth') { this._setHud('Serwer odrzucił logowanie (uruchom grę ponownie)'); this._resolveProfile(); }
+                if (e && e.message === 'auth') { this._setHud('Serwer odrzucił logowanie (zaloguj się ponownie)'); this._settleConn('auth'); }
                 else this._setHud('Łączenie z serwerem…');
             });
             sock.on('online', (n) => { this.online = n; this._refreshHud(); });
@@ -99,6 +116,9 @@ const Multiplayer = {
             sock.on('correct', (c) => this._onCorrect(c));
             sock.on('attack', (id) => { const r = this._remote.get(id); if (r) r.atk = 0; });
             sock.on('profile', (p) => this._onProfile(p));
+            sock.on('chars', (r) => this._onChars(r));
+            sock.on('char_created', (c) => this._rpcDone('char_create', c));
+            sock.on('char_error', (e) => this._rpcFail(e));
             sock.on('ents', (e) => this._onEnts(e));
             sock.on('inv_state', (s) => this._onInvState(s));
             sock.on('ent', (e) => this._onEnt(e));
@@ -107,32 +127,52 @@ const Multiplayer = {
             sock.on('hp', (h) => { if (typeof Enemies !== 'undefined') Enemies.setHp(h); });
             sock.on('respawn', (c) => { this._onCorrect(c); if (typeof Enemies !== 'undefined') Enemies.onDeath(); });
             sock.on('loot', (l) => { if (typeof Enemies !== 'undefined') Enemies.onLoot(l); });
-        }).catch(() => { this._connecting = false; this._setHud('Brak połączenia z serwerem (gra jednoosobowa)'); this._resolveProfile(); });
+        }).catch(() => { this._connecting = false; this._setHud('Brak połączenia z serwerem'); this._settleConn('offline'); });
     },
 
-    // Profil z konta (wygląd + ekwipunek zapisane w bazie). Zapis na serwerze ma pierwszeństwo przed lokalnym.
-    _onProfile(p) {
-        p = p || {};
-        this.cloudReady = p.db !== false;
-        if (this.cloudReady) {
-            if (p.saved) {
-                if (Array.isArray(p.look) && typeof Appearance !== 'undefined') Appearance.setFromServer(p.look);
-            }
-        }
-        // Wygląd dla innych graczy: gdy zapis z konta istniał, serwer zna go sam; w pozostałych przypadkach wysyłamy lokalny
-        if (!p.saved && typeof Appearance !== 'undefined' && Appearance.hasSaved()) this.sendLook();
-        this._resolveProfile();
-    },
-
-    // Obietnica rozwiązywana po otrzymaniu profilu (albo po błędzie / czasie): menu czeka na nią przed kreatorem postaci
-    whenProfile(timeoutMs) {
-        if (!this.serverUrl()) return Promise.resolve();
-        return new Promise((resolve) => {
-            const t = setTimeout(resolve, timeoutMs || 75000);
-            this._profileWaiters.push(() => { clearTimeout(t); resolve(); });
+    // ---- Postacie konta (serwer: characters.js) ----
+    // Operacja z odpowiedzią: op = nazwa zdarzenia; kończy się obietnicą (wynik zależy od operacji) albo błędem z kodem powodu
+    _call(op, payload) {
+        if (!this._socket || !this.connected) return Promise.reject(new Error('offline'));
+        return new Promise((resolve, reject) => {
+            const prev = this._rpc[op]; if (prev) { clearTimeout(prev.timer); prev.reject(new Error('replaced')); }
+            const timer = setTimeout(() => { delete this._rpc[op]; reject(new Error('timeout')); }, 20000);
+            this._rpc[op] = { resolve, reject, timer };
+            this._socket.emit(op, payload || {});
         });
     },
-    _resolveProfile() { const w = this._profileWaiters; this._profileWaiters = []; for (const f of w) f(); },
+    _rpcDone(op, value) { const r = this._rpc[op]; if (!r) return; clearTimeout(r.timer); delete this._rpc[op]; r.resolve(value); },
+    _rpcFail(e) { const r = e && this._rpc[e.op]; if (!r) return; clearTimeout(r.timer); delete this._rpc[e.op]; r.reject(new Error(e.reason || 'server')); },
+
+    // Lista przyszła (po chars_list, edycji, usuwaniu, anulowaniu i tworzeniu)
+    _onChars(r) {
+        if (!r || !Array.isArray(r.list)) return;
+        this.chars = r.list; this.maxChars = r.max || 3;
+        for (const op of ['chars_list', 'char_edit', 'char_delete', 'char_undelete']) this._rpcDone(op, this.chars);
+    },
+    listChars() { return this._call('chars_list'); },
+    createChar(nick, look) { return this._call('char_create', { nick, look }); },
+    editChar(id, look) { return this._call('char_edit', { id, look }); },
+    deleteChar(id, nick) { return this._call('char_delete', { id, nick }); },
+    undeleteChar(id) { return this._call('char_undelete', { id }); },
+    // Wchodzi do gry wybraną postacią: po odpowiedzi serwera mamy jej wygląd i ekwipunek
+    playChar(id) { return this._call('char_play', { id }); },
+    // Wyjście do menu: serwer zdejmuje postać ze świata, my czyścimy wszystko, co z niej pochodzi
+    leaveChar() {
+        if (this._socket && this.connected) this._socket.emit('char_leave');
+        this.playing = false; this._worldOk = false; this.invAuth = false; this._opSent = 0; this.charId = ''; this.nick = '';
+        this._failPending(); this._clearRemote();
+        if (typeof Enemies !== 'undefined') Enemies.clear();
+    },
+
+    // Serwer przyjął postać: ustawiamy jej wygląd i osobny ekwipunek (jego stan przyjdzie zaraz jako 'inv_state')
+    _onProfile(p) {
+        if (!p || typeof p.id !== 'string') return;
+        this.charId = p.id; this.nick = p.nick || ''; this.playing = true; this._sendT = 1;
+        if (typeof Inventory !== 'undefined') Inventory.setCharacter(p.id);
+        if (Array.isArray(p.look) && typeof Appearance !== 'undefined') Appearance.setFromServer(p.look);
+        this._rpcDone('char_play', p);
+    },
 
     // ---- Wspólny stan świata (rośliny, kamienie): serwer jest sędzią ----
     get worldSync() { return !!(this._socket && this.connected && this._worldOk); },
@@ -185,17 +225,13 @@ const Multiplayer = {
         this._socket.emit('inv_op', op);
     },
 
-    // Wygląd własnej postaci (6 liczb) - przy połączeniu i po każdej zmianie w kreatorze
-    sendLook() {
-        if (this._socket && this.connected && typeof Appearance !== 'undefined') this._socket.emit('look', Appearance.encode(Appearance.current));
-    },
 
     sendAttack() { if (this._socket && this.connected) this._socket.emit('attack'); },
 
     disconnect() {
         if (this._socket) { try { this._socket.disconnect(); } catch (e) {} this._socket = null; }
         this.connected = false;
-        this.cloudReady = false;
+        this.playing = false;
         this._worldOk = false;
         this.invAuth = false;
         this._opSent = 0;
@@ -214,7 +250,7 @@ const Multiplayer = {
     },
 
     _onPlayers(list) {
-        if (!Array.isArray(list)) return;
+        if (!Array.isArray(list) || !this.playing) return;
         const seen = new Set();
         for (const p of list.slice(0, this.config.maxAvatars)) {
             if (!p || typeof p.id !== 'string' || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
@@ -281,7 +317,7 @@ const Multiplayer = {
 
         // wysyłanie własnego stanu
         this._sendT += delta;
-        if (this.connected && this._sendT >= 1 / c.sendHz) {
+        if (this.connected && this.playing && this._sendT >= 1 / c.sendHz) {
             this._sendT = 0;
             const pos = this._player.position;
             const ll = this._geo.mToLatLon(pos.x, pos.z);

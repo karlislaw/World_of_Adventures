@@ -194,8 +194,12 @@ const Inventory = {
     // Klucz zapisu przypisany do konta Google (bez logowania: 'guest'); ekwipunek każdego gracza jest osobny
     _key() {
         const sub = typeof Auth !== 'undefined' && Auth.user ? Auth.user.sub : 'guest';
-        return this.config.saveKey + ':' + sub;
+        return this.config.saveKey + ':' + sub + (this.charId ? ':' + this.charId : '');
     },
+
+    // Aktywna postać konta (każda ma osobny ekwipunek): przełącza zapis; stan z serwera nadpisze go zaraz po wejściu
+    charId: '',
+    setCharacter(cid) { this.charId = cid || ''; this.onAccountChange(); },
 
     // Zmiana konta (logowanie / wylogowanie): zapisuje stan poprzedniego gracza i wczytuje stan nowego
     onAccountChange() {
