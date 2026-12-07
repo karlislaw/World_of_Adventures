@@ -40,14 +40,6 @@ const Hud = {
             #gear-btn { grid-row: 1; grid-column: 1; }
             #sheet-btn { }
             #map-btn { grid-row: 2; grid-column: 1; border-radius: 50% !important; }
-            body.menu-open #map-win { display: none !important; }
-            #map-win { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
-            #map-win.open { display: flex; }
-            #map-win .mw-card { width: min(92vw, 520px); height: min(80vh, 520px); box-sizing: border-box; display: flex; flex-direction: column; border-radius: 12px;
-                background: rgba(20,28,34,.96); border: 2px solid rgba(255,255,255,.3); color: #fff; font-family: sans-serif; }
-            #map-win .mw-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; font-weight: bold; border-bottom: 1px solid rgba(255,255,255,.2); }
-            #map-win .mw-x { width: 36px; height: 36px; font-size: 22px; border-radius: 8px; border: 2px solid rgba(255,255,255,.35); background: transparent; color: #fff; cursor: pointer; }
-            #map-win .mw-body { flex: 1; display: flex; align-items: center; justify-content: center; color: #9fb0c0; font-size: 14px; }
             #gear-btn .dot { position: absolute; right: 3px; top: 3px; width: 9px; height: 9px; border-radius: 50%; background: #888; border: 1px solid rgba(0,0,0,.6); display: none; }
             #gear-btn.ok .dot { display: block; background: #5fe08a; }
             #gear-btn.warn .dot { display: block; background: #ffb54a; }
@@ -219,21 +211,4 @@ const Hud = {
     }
 };
 
-// Okno mapy (na razie puste; zawartość minimapy później)
-const MapWin = {
-    isOpen: false,
-    _build() {
-        if (this._el) return;
-        const e = document.createElement('div');
-        e.id = 'map-win';
-        e.innerHTML = '<div class="mw-card"><div class="mw-head"><span>Mapa</span><button class="mw-x" aria-label="Zamknij">×</button></div><div class="mw-body">Mapa pojawi się tutaj.</div></div>';
-        document.body.appendChild(e);
-        e.addEventListener('click', (ev) => { if (ev.target === e) this.close(); });
-        e.querySelector('.mw-x').addEventListener('click', () => this.close());
-        this._el = e;
-    },
-    toggle() { this.isOpen ? this.close() : this.open(); },
-    open() { this._build(); if (typeof Sheet !== 'undefined' && Sheet.isOpen) Sheet.close(); this.isOpen = true; this._el.classList.add('open'); },
-    close() { this.isOpen = false; if (this._el) this._el.classList.remove('open'); }
-};
 if (typeof module !== 'undefined') module.exports = Hud;

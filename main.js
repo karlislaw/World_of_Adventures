@@ -162,6 +162,7 @@ function sendOsm(elements) {
     const parsed = osmParser.parse(elements);
     console.log(`[Main] OSM: ${parsed.roads.length} dróg, ${parsed.buildings.length} budynków, ` +
         `${parsed.waterways.length} cieków, ${parsed.areas.length} obszarów (woda/las).`);
+    MapWin.addOsm(parsed);             // minimap.js: ta sama geometria rysowana na mapie
     worker.postMessage({
         type: 'ADD_OSM',
         roads: parsed.roads, buildings: parsed.buildings,
@@ -448,6 +449,7 @@ function animate() {
     Gather.update(delta);                            // zamach kamieniem nakładany na pozę postaci
     Inventory.update(delta, playerGroup.position);   // podnoszenie kamieni; przy otwartym plecaku rysuje podgląd postaci
     cameraController.update();
+    MapWin.tick(playerGroup.position.x, playerGroup.position.z, playerGroup.rotation.y, cameraController.azimuth);   // minimap.js: pozycja + igła kompasu
 
     chunkTimer += delta;
     if (chunkTimer > 0.25) {
