@@ -117,6 +117,8 @@ const Multiplayer = {
             sock.on('attack', (id) => { const r = this._remote.get(id); if (r) r.atk = 0; });
             sock.on('profile', (p) => this._onProfile(p));
             sock.on('chars', (r) => this._onChars(r));
+            sock.on('chat', (m) => { if (typeof ChatUI !== 'undefined') ChatUI.receive(m); });
+            sock.on('chat_error', (e) => { if (typeof ChatUI !== 'undefined') ChatUI.onError(e); });
             sock.on('char_created', (c) => this._rpcDone('char_create', c));
             sock.on('char_error', (e) => this._rpcFail(e));
             sock.on('ents', (e) => this._onEnts(e));
@@ -150,6 +152,12 @@ const Multiplayer = {
         this.chars = r.list; this.maxChars = r.max || 3;
         for (const op of ['chars_list', 'char_edit', 'char_delete', 'char_undelete']) this._rpcDone(op, this.chars);
     },
+    // Czat: ch = 'local' | 'global'; zwraca false, gdy nie ma połączenia / postać nie gra
+    sendChat(ch, text) {
+        if (!this._socket || !this.connected || !this.playing) return false;
+        this._socket.emit('chat', { ch, text });
+        return true;
+    },
     listChars() { return this._call('chars_list'); },
     createChar(nick, look) { return this._call('char_create', { nick, look }); },
     editChar(id, look) { return this._call('char_edit', { id, look }); },
@@ -163,6 +171,7 @@ const Multiplayer = {
         this.playing = false; this._worldOk = false; this.invAuth = false; this._opSent = 0; this.charId = ''; this.nick = '';
         this._failPending(); this._clearRemote();
         if (typeof Enemies !== 'undefined') Enemies.clear();
+        if (typeof ChatUI !== 'undefined') ChatUI.reset();
     },
 
     // Serwer przyjął postać: ustawiamy jej wygląd i osobny ekwipunek (jego stan przyjdzie zaraz jako 'inv_state')
