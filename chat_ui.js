@@ -6,15 +6,15 @@
 // =====================================================================
 const ChatUI = {
     isOpen: false,
-    channels: [['local', 'Okolica'], ['global', 'Świat']],
+    channels: [['local', 'Okolica'], ['global', 'Świat'], ['party', 'Drużyna']],
     tab: 'local',
     max: 100,
-    ERR: { rate: 'Pisz wolniej.', dup: 'Ta wiadomość już była wysłana.', empty: '', channel: 'Nieznany kanał.', nopos: 'Czat okolicy działa po wejściu do świata.' },
+    ERR: { rate: 'Pisz wolniej.', dup: 'Ta wiadomość już była wysłana.', empty: '', channel: 'Nieznany kanał.', noparty: 'Nie jesteś w drużynie.', nopos: 'Czat okolicy działa po wejściu do świata.' },
     ICON: '<svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M5 8 H27 V21 H15 L9 26 V21 H5 Z" fill="rgba(255,255,255,.18)"/></svg>',
 
     init() {
         if (typeof document === 'undefined' || this._el) return;
-        this._log = { local: [], global: [] };
+        this._log = { local: [], global: [], party: [] };
         this._unread = 0;
         this._muted = new Set(this._loadMuted());
         const css = document.createElement('style');
@@ -28,7 +28,7 @@ const ChatUI = {
             #chat-win .ch-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; font-weight: bold; border-bottom: 1px solid rgba(255,255,255,.2); }
             #chat-win .ch-x { width: 36px; height: 36px; font-size: 22px; border-radius: 8px; border: 2px solid rgba(255,255,255,.35); background: transparent; color: #fff; cursor: pointer; }
             #chat-win .ch-tabs { display: flex; gap: 6px; padding: 8px 10px 0; }
-            #chat-win .ch-tabs button { flex: 1; padding: 8px 0; font-size: 13px; border-radius: 8px 8px 0 0; border: 2px solid rgba(255,255,255,.25); border-bottom: 0; background: rgba(255,255,255,.06); color: #cfd8e0; cursor: pointer; touch-action: manipulation; }
+            #chat-win .ch-tabs button { flex: 1; padding: 8px 0; font-size: 12px; border-radius: 8px 8px 0 0; border: 2px solid rgba(255,255,255,.25); border-bottom: 0; background: rgba(255,255,255,.06); color: #cfd8e0; cursor: pointer; touch-action: manipulation; }
             #chat-win .ch-tabs button.on { background: rgba(95,224,138,.18); border-color: #5fe08a; color: #fff; }
             #chat-win .ch-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; font-size: 14px; word-break: break-word; -webkit-user-select: text; user-select: text; }
             #chat-win .ch-msg { padding: 3px 0; }
@@ -75,7 +75,7 @@ const ChatUI = {
     },
 
     // zmiana postaci / powrót do menu: czyścimy rozmowy tej sesji
-    reset() { if (!this._log) return; this._log = { local: [], global: [] }; this._unread = 0; this._paintBadge(); if (this.isOpen) this.close(); },
+    reset() { if (!this._log) return; this._log = { local: [], global: [], party: [] }; this._unread = 0; this._paintBadge(); if (this.isOpen) this.close(); },
 
     _loadMuted() { try { return JSON.parse(localStorage.getItem('woa_chat_muted') || '[]').filter((x) => typeof x === 'string'); } catch (e) { return []; } },
     _saveMuted() { try { localStorage.setItem('woa_chat_muted', JSON.stringify([...this._muted])); } catch (e) { /* brak zapisu - trudno */ } },
@@ -128,7 +128,7 @@ const ChatUI = {
             return;
         }
         const rows = this._log[this.tab];
-        const hint = this.tab === 'local' ? 'Tu piszesz do graczy w pobliżu (ok. 250 m).' : 'Tu piszesz do wszystkich grających.';
+        const hint = { local: 'Tu piszesz do graczy w pobliżu (ok. 250 m).', global: 'Tu piszesz do wszystkich grających.', party: 'Tu piszesz do członków swojej drużyny.' }[this.tab];
         L.innerHTML = rows.length ? rows.map((r) => r.sys ? '<div class="ch-sys">' + esc(r.text) + '</div>' :
             '<div class="ch-msg' + (r.mine ? ' ch-me' : '') + '"><span class="ch-from"' + (r.mine ? '' : ' data-nick="' + esc(r.from) + '"') + '>' + esc(r.from) + ':</span> ' + esc(r.text) + '</div>').join('') : '<div class="ch-empty">' + hint + '</div>';
         if (stick) L.scrollTop = L.scrollHeight;

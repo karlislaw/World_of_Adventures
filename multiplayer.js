@@ -118,6 +118,12 @@ const Multiplayer = {
             sock.on('profile', (p) => this._onProfile(p));
             sock.on('chars', (r) => this._onChars(r));
             sock.on('chat', (m) => { if (typeof ChatUI !== 'undefined') ChatUI.receive(m); });
+            sock.on('social', (s) => { if (typeof SocialUI !== 'undefined') SocialUI.onSocial(s); });
+            sock.on('party', (p) => { if (typeof SocialUI !== 'undefined') SocialUI.onParty(p); });
+            sock.on('party_invite', (i) => { if (typeof SocialUI !== 'undefined') SocialUI.onInvite(i); });
+            sock.on('social_note', (n) => { if (typeof SocialUI !== 'undefined') SocialUI.toast(n && n.text); });
+            sock.on('social_error', (e) => { if (typeof SocialUI !== 'undefined') SocialUI.onError(e); });
+            sock.on('found', (f) => { if (typeof SocialUI !== 'undefined') SocialUI.onFound(f); });
             sock.on('chat_error', (e) => { if (typeof ChatUI !== 'undefined') ChatUI.onError(e); });
             sock.on('char_created', (c) => this._rpcDone('char_create', c));
             sock.on('char_error', (e) => this._rpcFail(e));
@@ -158,6 +164,12 @@ const Multiplayer = {
         this._socket.emit('chat', { ch, text });
         return true;
     },
+    // Społeczność (znajomi, drużyna, szukanie): op = nazwa zdarzenia serwera; zwraca false bez połączenia
+    sendSocial(op, payload) {
+        if (!this._socket || !this.connected || !this.playing) return false;
+        this._socket.emit(op, payload || {});
+        return true;
+    },
     listChars() { return this._call('chars_list'); },
     createChar(nick, look) { return this._call('char_create', { nick, look }); },
     editChar(id, look) { return this._call('char_edit', { id, look }); },
@@ -172,6 +184,7 @@ const Multiplayer = {
         this._failPending(); this._clearRemote();
         if (typeof Enemies !== 'undefined') Enemies.clear();
         if (typeof ChatUI !== 'undefined') ChatUI.reset();
+        if (typeof SocialUI !== 'undefined') SocialUI.reset();
     },
 
     // Serwer przyjął postać: ustawiamy jej wygląd i osobny ekwipunek (jego stan przyjdzie zaraz jako 'inv_state')
