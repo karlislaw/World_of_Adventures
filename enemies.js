@@ -27,7 +27,16 @@ const Enemies = {
         m.scale.set(sx, sy, sz); m.position.set(x, y, z);
         parent.add(m); return m;
     },
+    // Wilk z Meshy (wolf_model.js, kości + animacje idle / chód / bieg / gryzienie); gdy brak SkinnedMesh (np. testy z atrapą THREE) - prosty model z brył
     _makeWolf() {
+        if (typeof WolfModel !== 'undefined' && THREE.SkinnedMesh) {
+            const rig = WolfModel.create();
+            rig.root.userData = { rig };
+            return rig.root;
+        }
+        return this._makeWolfBasic();
+    },
+    _makeWolfBasic() {
         const g = new THREE.Group(), body = new THREE.Group(), M = this._mat, B = this._geo.box;
         g.add(body);
         this._part(body, B, M.fur, 0.42, 0.40, 0.95, 0, 0.62, 0);            // tułów
@@ -54,7 +63,7 @@ const Enemies = {
         const c = document.createElement('canvas'); c.width = 64; c.height = 8;
         const tex = new THREE.CanvasTexture(c);
         const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-        sp.scale.set(0.9, 0.11, 1); sp.position.y = 1.35; sp.renderOrder = 10;
+        sp.scale.set(0.9, 0.11, 1); sp.position.y = 1.25; sp.renderOrder = 10;
         sp.userData = { c, tex, last: -1 };
         return sp;
     },
@@ -170,6 +179,7 @@ const Enemies = {
             g.position.y = w.y === null ? h : g.position.y + (h - g.position.y) * Math.min(1, delta * 12); w.y = g.position.y;
             let dr = w.rot - g.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); g.rotation.y += dr * k;
             const speed = Math.min(6, dist * this.config.interp);
+            if (u.rig) { u.rig.update(delta, speed, w.st); if (w.flash > 0) { w.flash -= delta; const f = 1 + Math.max(0, w.flash) * 0.35; g.scale.set(f, f, f); } else if (g.scale.x !== 1) g.scale.set(1, 1, 1); w.bar.visible = w.hp < w.mx; continue; }
             u.phase += delta * (4 + speed * 2.2);
             const sw = Math.min(1, speed / 3) * 0.7;
             u.legs[0].rotation.x = Math.sin(u.phase) * sw; u.legs[3].rotation.x = Math.sin(u.phase) * sw;
