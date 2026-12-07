@@ -9,16 +9,17 @@
 // =====================================================================
 const MapWin = {
     isOpen: false,
-    cfg: { zoomMin: 0.4, zoomMax: 6, zoom: 1.6, redrawMs: 250 },
-    _areas: [], _roads: [], _waterways: [], _buildings: [],
+    cfg: { zoomMin: 0.04, zoomMax: 6, zoom: 1.6, redrawMs: 250 },
+    _ovAreas: [], _areas: [], _roads: [], _waterways: [], _buildings: [],
     _px: 0, _pz: 0, _rot: 0, _panX: 0, _panZ: 0, _needle: -999,
 
-    addOsm(parsed) {
+    // overview = uproszczone dane z szerszej okolicy: obszary leżą pod szczegółowymi, bez budynków
+    addOsm(parsed, overview) {
         if (!parsed) return;
-        for (const a of parsed.areas || []) this._areas.push(a);
+        for (const a of parsed.areas || []) (overview ? this._ovAreas : this._areas).push(a);
         for (const r of parsed.roads || []) this._roads.push(r);
         for (const w of parsed.waterways || []) this._waterways.push(w);
-        for (const b of parsed.buildings || []) this._buildings.push(b);
+        if (!overview) for (const b of parsed.buildings || []) this._buildings.push(b);
         this._roads.sort((a, b) => a.width - b.width);
     },
 
@@ -60,18 +61,31 @@ const MapWin = {
         e.querySelector('.mw-x').addEventListener('click', () => this.close());
         e.querySelector('.mw-tools').addEventListener('click', (ev) => {
             const a = ev.target.dataset && ev.target.dataset.a; if (!a) return;
-            if (a === 'c') { this._panX = this._panZ = 0; } else this._zoomBy(a === 'in' ? 1.4 : 1 / 1.4);
+            if (a === 'c') { this._panX = this._panZ = 0; } else this._zoomBy(a === 'in' ? 1.6 : 1 / 1.6);
             this._draw();
         });
         const cv = this._cv = e.querySelector('canvas');
-        let drag = null;
-        cv.addEventListener('pointerdown', (ev) => { drag = { x: ev.clientX, y: ev.clientY }; cv.setPointerCapture(ev.pointerId); });
-        cv.addEventListener('pointermove', (ev) => {
-            if (!drag) return;
-            this._panX -= (ev.clientX - drag.x) / this.cfg.zoom; this._panZ -= (ev.clientY - drag.y) / this.cfg.zoom;
-            drag.x = ev.clientX; drag.y = ev.clientY; this._draw();
+        // jeden palec przesuwa mapę, dwa palce (szczypanie / rozsuwanie) zmieniają skalę
+        const ptrs = new Map();
+        let pinch = 0;
+        const dist = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+        cv.addEventListener('pointerdown', (ev) => {
+            ptrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); cv.setPointerCapture(ev.pointerId);
+            if (ptrs.size === 2) pinch = dist();
         });
-        const end = () => { drag = null; };
+        cv.addEventListener('pointermove', (ev) => {
+            const p = ptrs.get(ev.pointerId); if (!p) return;
+            if (ptrs.size === 2) {
+                p.x = ev.clientX; p.y = ev.clientY;
+                const d = dist();
+                if (pinch > 0 && d > 0) { this._zoomBy(d / pinch); this._draw(); }
+                pinch = d;
+            } else if (ptrs.size === 1) {
+                this._panX -= (ev.clientX - p.x) / this.cfg.zoom; this._panZ -= (ev.clientY - p.y) / this.cfg.zoom;
+                p.x = ev.clientX; p.y = ev.clientY; this._draw();
+            }
+        });
+        const end = (ev) => { ptrs.delete(ev.pointerId); pinch = 0; };
         cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
         cv.addEventListener('wheel', (ev) => { ev.preventDefault(); this._zoomBy(ev.deltaY < 0 ? 1.15 : 1 / 1.15); this._draw(); }, { passive: false });
         this._el = e;
@@ -84,6 +98,7 @@ const MapWin = {
         for (const w of [typeof Inventory !== 'undefined' && Inventory, typeof Crafting !== 'undefined' && Crafting, typeof Hud !== 'undefined' && Hud, typeof Sheet !== 'undefined' && Sheet]) if (w && w.isOpen) w.close();
         this.isOpen = true; this._panX = this._panZ = 0;
         this._el.classList.add('open');
+        if (this.onOpen) this.onOpen();
         this._draw();
         this._timer = setInterval(() => this._draw(), this.cfg.redrawMs);
     },
@@ -118,15 +133,16 @@ const MapWin = {
             g.fill('evenodd');
         };
         const order = GROUND_ORDER.slice().reverse().concat(['water']);
-        for (const kind of order) {
+        for (const list of [this._ovAreas, this._areas]) for (const kind of order) {
             g.fillStyle = kind === 'water' ? '#3f7fbf' : this._css(BIOMES[kind].col);
-            for (const a of this._areas) if (a.kind === kind && inView(a.bbox)) ring(a);
+            for (const a of list) if (a.kind === kind && inView(a.bbox)) ring(a);
         }
         g.lineCap = g.lineJoin = 'round';
         g.strokeStyle = '#3f7fbf';
         for (const w of this._waterways) this._line(g, w.points, Math.max(1.5, w.width * s), X, Z, vx0, vx1, vz0, vz1);
-        for (const r of this._roads) { g.strokeStyle = '#6b5d4a'; this._line(g, r.points, Math.max(2.2, r.width * s + 1.6), X, Z, vx0, vx1, vz0, vz1); }
-        for (const r of this._roads) { g.strokeStyle = r.width >= 6 ? '#e2d3b0' : '#cbb98f'; this._line(g, r.points, Math.max(1.2, r.width * s), X, Z, vx0, vx1, vz0, vz1); }
+        const roads = this._roads;
+        for (const r of roads) { g.strokeStyle = '#6b5d4a'; this._line(g, r.points, Math.max(2.2, r.width * s + 1.6), X, Z, vx0, vx1, vz0, vz1); }
+        for (const r of roads) { g.strokeStyle = r.width >= 6 ? '#e2d3b0' : '#cbb98f'; this._line(g, r.points, Math.max(1.2, r.width * s), X, Z, vx0, vx1, vz0, vz1); }
         g.fillStyle = '#5b4a45'; g.strokeStyle = '#2d2420'; g.lineWidth = 1;
         for (const b of this._buildings) {
             if (b.cx + b.r < vx0 || b.cx - b.r > vx1 || b.cz + b.r < vz0 || b.cz - b.r > vz1) continue;
@@ -151,10 +167,10 @@ const MapWin = {
         g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#1b1b1b'; g.stroke(); g.restore();
 
         // podziałka: okrągła liczba metrów o szerokości ok. 80 px
-        const nice = [5, 10, 20, 50, 100, 200, 500, 1000]; let m = nice[0];
+        const nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]; let m = nice[0];
         for (const n of nice) { if (n * s <= 110) m = n; }
         const note = this._el.querySelector('.mw-note');
-        note.textContent = '▬ ' + m + ' m' + ((this._panX || this._panZ) ? '  (przesunięto: ◎ wraca)' : '');
+        note.textContent = '▬ ' + (m >= 1000 ? m / 1000 + ' km' : m + ' m') + ((this._panX || this._panZ) ? '  (przesunięto: ◎ wraca)' : '');
     },
 
     _line(g, pts, w, X, Z, vx0, vx1, vz0, vz1) {

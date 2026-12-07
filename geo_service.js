@@ -230,6 +230,29 @@ class GeoService {
         return elements;
     }
 
+    // ---------- Uproszczony OSM dla mapy (duży kafelek, tylko woda, lasy, osiedla i główne drogi) ----------
+    async fetchOverviewForTile(tx, ty, zoom = 12) {
+        const cacheKey = `ovw1:${zoom}/${tx}/${ty}`;
+        const cached = await this.cacheGet(cacheKey);
+        if (cached && cached.elements && Date.now() - cached.t < 14 * 24 * 3600 * 1000) return cached.elements;
+        const b = this.tileBounds(tx, ty, zoom);
+        const bbox = `${b.south},${b.west},${b.north},${b.east}`;
+        const query = `[out:json][timeout:120];(` +
+            `way["highway"~"^(motorway|trunk|primary|secondary|tertiary)$"](${bbox});` +
+            `way["waterway"~"^(river|canal)$"](${bbox});` +
+            `way["natural"="water"](${bbox});` +
+            `way["waterway"="riverbank"](${bbox});` +
+            `way["natural"="wood"](${bbox});` +
+            `way["landuse"~"^(forest|residential|industrial|farmland)$"](${bbox});` +
+            `relation["natural"="water"](${bbox});` +
+            `relation["natural"="wood"](${bbox});` +
+            `relation["landuse"="forest"](${bbox});` +
+            `);out geom;`;
+        const elements = await this._overpassQueued(query);
+        this.cachePut(cacheKey, { t: Date.now(), elements });
+        return elements;
+    }
+
     _overpassQueued(query) {
         const run = this._overpassChain.then(() => this._overpassTry(query));
         const pause = () => new Promise(r => setTimeout(r, 600));

@@ -170,6 +170,30 @@ function sendOsm(elements) {
     });
 }
 
+// Mapa (minimap.js): po otwarciu dociągamy uproszczone dane z szerszej okolicy (kafelki zoom 12, ~6 km), od najbliższego
+const OVERVIEW_ZOOM = 12;
+const overview = new Map();     // "tx,ty" -> 'loading' | 'ok' | czas ponowienia po błędzie
+const overviewParser = new OsmParser(geoService);   // osobny parser, żeby nie zabierał elementów zwykłym kafelkom
+function loadOverview() {
+    const ll = geoService.mToLatLon(playerGroup.position.x, playerGroup.position.z);
+    const n = Math.pow(2, OVERVIEW_ZOOM);
+    const cx = Math.floor((ll.lon + 180) / 360 * n);
+    const cy = Math.floor((1 - Math.asinh(Math.tan(ll.lat * Math.PI / 180)) / Math.PI) / 2 * n);
+    const list = [];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) list.push([cx + dx, cy + dy, Math.abs(dx) + Math.abs(dy)]);
+    list.sort((a, b) => a[2] - b[2]);
+    for (const [tx, ty] of list) {
+        const key = tx + ',' + ty, st = overview.get(key);
+        if (st === 'loading' || st === 'ok' || (typeof st === 'number' && performance.now() < st)) continue;
+        overview.set(key, 'loading');
+        geoService.fetchOverviewForTile(tx, ty, OVERVIEW_ZOOM).then(el => {
+            MapWin.addOsm(overviewParser.parse(el), true);
+            overview.set(key, 'ok');
+        }).catch(() => overview.set(key, performance.now() + 60000));
+    }
+}
+MapWin.onOpen = loadOverview;
+
 // Granice kafelka we współrzędnych świata
 function tileBoundsWorld(t) {
     const b = geoService.tileBounds(t.tx, t.ty, ZOOM);
