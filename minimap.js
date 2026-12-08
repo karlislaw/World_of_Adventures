@@ -48,6 +48,9 @@ const MapWin = {
             #map-win .mw-tools { position: absolute; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
             #map-win .mw-tools button { width: 42px; height: 42px; font-size: 22px; font-weight: bold; padding: 0; border-radius: 10px; border: 2px solid rgba(255,255,255,.45); background: rgba(20,28,34,.8); color: #fff; touch-action: manipulation; cursor: pointer; }
             #map-win .mw-note { position: absolute; left: 8px; bottom: 8px; font-size: 12px; color: #fff; text-shadow: 0 1px 3px #000, 0 0 3px #000; pointer-events: none; }
+            #map-win .mw-terr { position: absolute; left: 84px; bottom: 6px; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 84px - 60px); padding: 4px 12px 4px 6px; border-radius: 10px; background: rgba(20,28,34,.82); border: 1px solid rgba(255,255,255,.3); pointer-events: none; }
+            #map-win .mw-terr canvas { position: static; inset: auto; width: 33px; height: 39px; flex: none; cursor: default; touch-action: auto; }
+            #map-win .mw-terr span { font-weight: bold; font-size: 14px; line-height: 1.2; text-shadow: 0 1px 2px #000; }
             #map-win .mw-n { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); font-weight: bold; font-size: 15px; text-shadow: 0 1px 3px #000, 0 0 3px #000; pointer-events: none; }
         `;
         document.head.appendChild(css);
@@ -55,6 +58,7 @@ const MapWin = {
         e.id = 'map-win';
         e.innerHTML = '<div class="mw-card"><div class="mw-head"><span>Mapa</span><button class="mw-x" aria-label="Zamknij">×</button></div>' +
             '<div class="mw-view"><canvas></canvas><div class="mw-n">N</div><div class="mw-note"></div>' +
+            '<div class="mw-terr"><canvas width="44" height="52"></canvas><span></span></div>' +
             '<div class="mw-tools"><button data-a="in" aria-label="Przybliż">+</button><button data-a="out" aria-label="Oddal">−</button><button data-a="c" aria-label="Na środek">◎</button></div></div></div>';
         document.body.appendChild(e);
         e.addEventListener('click', (ev) => { if (ev.target === e) this.close(); });
@@ -179,6 +183,19 @@ const MapWin = {
         g.save(); g.translate(px, pz); g.rotate(Math.PI - a);   // strzałka rysowana "do góry", obrót wg kierunku (sin a, cos a) w osiach mapy
         g.beginPath(); g.moveTo(0, -11); g.lineTo(7.5, 8); g.lineTo(0, 4); g.lineTo(-7.5, 8); g.closePath();
         g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#1b1b1b'; g.stroke(); g.restore();
+
+        // pasek terenu: "Teren miasta X" + herb (według pozycji gracza, nie przesunięcia mapy)
+        if (typeof Places !== 'undefined') {
+            const bar = this._el.querySelector('.mw-terr'), p = Places.current(this._px, this._pz), im = p ? Places.herb(p) : null;
+            const key = p ? p.id : 0;
+            if (this._terrKey !== key || this._terrIm !== im) {
+                this._terrKey = key; this._terrIm = im;
+                const c = bar.querySelector('canvas'), cg = c.getContext('2d'); cg.clearRect(0, 0, c.width, c.height);
+                if (im) { const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = Math.min(c.width / iw, c.height / ih); try { cg.drawImage(im, (c.width - iw * k) / 2, (c.height - ih * k) / 2, iw * k, ih * k); } catch (e) { } }
+                bar.querySelector('span').textContent = p ? 'Teren ' + Places.KIND[p.kind].of + ' ' + p.name : 'Tereny niczyje';
+                c.style.display = im ? '' : 'none';
+            }
+        }
 
         // podziałka: okrągła liczba metrów o szerokości ok. 80 px
         const nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]; let m = nice[0];

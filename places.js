@@ -2,18 +2,19 @@
 //  MIEJSCOWOŚCI: prawdziwe nazwy z OSM (węzły place=city/town/village/hamlet/suburb) + herby.
 //  Herb: prawdziwy z Wikidanych (właściwość P94, obraz z Wikimedia Commons), gdy węzeł OSM ma tag wikidata;
 //        w innym razie herb wygenerowany z nazwy (tarcza, podział pola, godło) - zawsze ten sam dla tej samej nazwy.
+//  Teren: current(x,z) mówi, na terenie której miejscowości stoi gracz (pasek na dole mapy: "Teren miasta X" + herb).
 //  Odwiedzone miejscowości: tylko w localStorage telefonu (osobno dla każdej postaci). Nic nie idzie na serwer,
 //  nie ma żadnej historii pozycji - zapamiętujemy wyłącznie "tu już byłeś".
 //  Mapa (minimap.js) rysuje etykiety przez Places.visible(); herb tylko przy odwiedzonych.
 //  Nowy rodzaj miejsca: dopisz do KIND (promień wizyty, rozmiar, od jakiego przybliżenia widać).
 // =====================================================================
 const Places = {
-    KIND: {                                  // r: promień "odwiedzin" [m], s: rozmiar etykiety, z: najmniejsze przybliżenie mapy, od którego widać
-        city:    { r: 1800, s: 15, z: 0 },
-        town:    { r: 900,  s: 13, z: 0.04 },
-        suburb:  { r: 500,  s: 11, z: 0.5 },
-        village: { r: 400,  s: 12, z: 0.1 },
-        hamlet:  { r: 180,  s: 10, z: 0.4 }
+    KIND: {                                  // r: promień terytorium [m] (0 = bez terytorium), of: dopełniacz do napisu, s: rozmiar etykiety, z: najmniejsze przybliżenie mapy, od którego widać
+        city:    { r: 3000, s: 15, z: 0,    of: 'miasta' },
+        town:    { r: 1800, s: 13, z: 0.04, of: 'miasta' },
+        suburb:  { r: 0,    s: 11, z: 0.5,  of: 'dzielnicy' },      // r = 0: tylko etykieta, nie jest osobnym terytorium
+        village: { r: 900,  s: 12, z: 0.1,  of: 'wsi' },
+        hamlet:  { r: 500,  s: 10, z: 0.4,  of: 'osady' }
     },
     TILE_ZOOM: 11,
     _all: new Map(), _tiles: new Map(), _geo: null, _visited: new Map(), _vKey: null, _t: 0, _tileKey: '', _herbs: new Map(),
@@ -55,17 +56,25 @@ const Places = {
         this._vKey = k; this._visited = new Map();
         try { const o = JSON.parse(localStorage.getItem(k) || '{}'); for (const id in o) this._visited.set(id, o[id]); } catch (e) { /* brak pamięci - działa bez zapisu */ }
     },
+    // Na terenie której miejscowości jest punkt: najbliższa względem swojego promienia (d / r < 1); null = tereny niczyje.
+    // Uproszczenie: terytorium to koło (bez granic administracyjnych) - granice gmin można dodać później pod wojny miast.
+    current(x, z) {
+        let best = null, bs = 1;
+        for (const p of this._all.values()) {
+            const r = this.KIND[p.kind].r; if (!r) continue;
+            const dx = x - p.x, dz = z - p.z, sc = Math.sqrt(dx * dx + dz * dz) / r;
+            if (sc < bs) { bs = sc; best = p; }
+        }
+        return best;
+    },
     _visit(x, z) {
         this._loadVisited();
-        let changed = false;
-        for (const p of this._all.values()) {
-            const dx = x - p.x, dz = z - p.z, r = this.KIND[p.kind].r;
-            if (dx * dx + dz * dz < r * r && !this._visited.has(String(p.id))) {
-                this._visited.set(String(p.id), { n: p.name, t: Date.now() }); changed = true;
-                if (this.onVisit) this.onVisit(p);
-            }
+        const p = this.current(x, z);
+        if (p && !this._visited.has(String(p.id))) {
+            this._visited.set(String(p.id), { n: p.name, t: Date.now() });
+            try { const o = {}; for (const [k, v] of this._visited) o[k] = v; localStorage.setItem(this._vKey, JSON.stringify(o)); } catch (e) { }
+            if (this.onVisit) this.onVisit(p);
         }
-        if (changed) { try { const o = {}; for (const [k, v] of this._visited) o[k] = v; localStorage.setItem(this._vKey, JSON.stringify(o)); } catch (e) { } }
     },
     isVisited(p) { this._loadVisited(); return this._visited.has(String(p.id)); },
 
