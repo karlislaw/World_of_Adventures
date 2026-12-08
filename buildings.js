@@ -21,7 +21,7 @@ const Buildings = {
 
     config: {
         sink: 1.0,            // [m] o ile budynek wchodzi w ziemię, żeby nie wisiał na zboczu
-        foundation: 0.9,      // [m] wysokość kamiennego cokołu
+        foundation: 0.9, wallT: 0.35,      // [m] wysokość kamiennego cokołu
         floorH: 3.2,          // [m] wysokość kondygnacji (okna co kondygnację)
         eaves: 0.45,          // [m] okap dachu
         playerRadius: 0.4     // [m] promień gracza przy kolizji ze ścianami
@@ -121,39 +121,44 @@ const Buildings = {
         if (E.length) { doorEdge = longest; const alt = E.findIndex((e, k) => k !== longest && e.L > longL * 0.85); if (alt >= 0 && seed > 0.6) doorEdge = alt; if (longL < 2.2) doorEdge = -1; }
         let door = null;
         const floors = Math.max(1, Math.round((topY - yF) / C.floorH));
+        const T = C.wallT;
         E.forEach((e, ei) => {
-            const q = (y0, y1, col, off) => this._wallQuad(g, ox0, oz0, e, y0, y1, col, off || 0);
-            q(yB, yF, stoneCol);                              // cokół (od dołu schowany w ziemi)
             const fh = (topY - yF) / floors;
+            const isDoor = ei === doorEdge;
+            // otwory (dziury w ścianie): drzwi + okna; a,b wzdłuż krawędzi, ya,yb wysokość
+            const holes = [];
+            const dc = e.L * (0.3 + 0.4 * this._hash(b.cx + ei, b.cz)), dh = Math.min(2.2, fh * 0.75);
+            if (isDoor) holes.push({ a: dc - 0.55, b: dc + 0.55, ya: groundY + 0.1, yb: groundY + 0.1 + dh, door: true });
+            if (S.windows > 0 && e.L > 2.4) {
+                const per = Math.max(1, Math.floor((e.L - 0.8) / (kind === 'church' ? 4.2 : 2.7)));
+                const tall = kind === 'church', hw = tall ? 0.4 : 0.5;
+                for (let f = 0; f < floors; f++) for (let k = 0; k < per; k++) {
+                    const c = e.L * (k + 0.5) / per;
+                    if (isDoor && f === 0 && Math.abs(c - dc) < 1.5) continue;
+                    if (this._hash(b.cx + ei * 3 + k, b.cz + f) > S.windows) continue;
+                    const y0 = yF + f * fh + 0.9;
+                    holes.push({ a: c - hw, b: c + hw, ya: y0, yb: y0 + (tall ? 2.0 : 1.2) });
+                }
+            }
+            const q = (y0, y1, col, off) => this._wallStrip(g, ox0, oz0, e, y0, y1, col, off || 0, holes);
+            q(yB, yF, stoneCol);                              // cokół (od dołu schowany w ziemi)
             for (let f = 0; f < floors; f++) {
                 const y0 = yF + f * fh, y1 = y0 + fh;
                 const bandH = f > 0 && S.timber ? 0.22 : 0;
                 q(y0, y1, wallCol);
-                if (bandH) q(y0 - bandH / 2, y0 + bandH / 2, beamCol, 0.05);          // belka stropowa
+                if (bandH) this._wallQuad(g, ox0, oz0, e, y0 - bandH / 2, y0 + bandH / 2, beamCol, 0.05);   // belka stropowa
             }
+            // cokół lekko wystaje przed ścianę (grubość muru widoczna u dołu)
+            this._plinth(g, ox0, oz0, e, yF, stoneCol, holes);
             if (S.timber && e.L > 3) {                          // słupy belkowania: narożniki + co ~2,8 m
                 const m = Math.max(0, Math.round(e.L / 2.8) - 1);
-                for (let k = 0; k <= m + 1; k++) { const t = k / (m + 1); this._post(g, ox0, oz0, e, t * e.L, 0.14, yF, topY, beamCol); }
+                for (let k = 0; k <= m + 1; k++) { const t = k / (m + 1); if (!this._inHole(holes, t * e.L, 0.1)) this._post(g, ox0, oz0, e, t * e.L, 0.14, yF, topY, beamCol); }
             } else { this._post(g, ox0, oz0, e, 0.1, 0.12, yF, topY, stoneCol); this._post(g, ox0, oz0, e, e.L - 0.1, 0.12, yF, topY, stoneCol); }
-            // okna i drzwi
-            const winRate = S.windows;
-            const isDoor = ei === doorEdge;
-            if (isDoor) {
-                const dc = e.L * (0.3 + 0.4 * this._hash(b.cx + ei, b.cz)), dh = Math.min(2.2, fh * 0.75);
-                this._opening(g, ox0, oz0, e, dc, 0.55, groundY + 0.1, groundY + 0.1 + dh, doorCol, beamCol, 0.07, false);
-                door = { x: b.cx + e.x0 + e.ux * dc + e.nx * 0.5, z: b.cz + e.z0 + e.uz * dc + e.nz * 0.5, nx: e.nx, nz: e.nz };
-                this._step(g, ox0, oz0, e, dc, stoneCol, yB, groundY + 0.25);
-            }
-            if (winRate > 0 && e.L > 2.4) {
-                const per = Math.max(1, Math.floor((e.L - 0.8) / (kind === 'church' ? 4.2 : 2.7)));
-                for (let f = 0; f < floors; f++) {
-                    for (let k = 0; k < per; k++) {
-                        const c = e.L * (k + 0.5) / per;
-                        if (isDoor && f === 0 && Math.abs(c - (e.L * (0.3 + 0.4 * this._hash(b.cx + ei, b.cz)))) < 1.5) continue;
-                        if (this._hash(b.cx + ei * 3 + k, b.cz + f) > winRate) continue;
-                        const y0 = yF + f * fh + 0.9, tall = kind === 'church';
-                        this._opening(g, ox0, oz0, e, c, tall ? 0.4 : 0.5, y0, y0 + (tall ? 2.0 : 1.2), glass, beamCol, 0.05, true);
-                    }
+            for (const h of holes) {
+                this._reveal(g, ox0, oz0, e, h, T, h.door ? doorCol : glass, beamCol, wallCol, stoneCol, !h.door);
+                if (h.door) {
+                    door = { x: b.cx + e.x0 + e.ux * dc + e.nx * 0.5, z: b.cz + e.z0 + e.uz * dc + e.nz * 0.5, nx: e.nx, nz: e.nz };
+                    this._step(g, ox0, oz0, e, dc, stoneCol, yB, groundY + 0.25);
                 }
             }
         });
@@ -169,6 +174,47 @@ const Buildings = {
         return { pts: wp, bb: [minx, minz, maxx, maxz], door };
     },
 
+    // Pas ściany z dziurami: kawałki poza otworami + nad/pod otworami
+    _wallStrip(g, ox0, oz0, e, y0, y1, col, off, holes) {
+        const hs = holes.filter(h => h.yb > y0 && h.ya < y1).sort((p, q) => p.a - q.a);
+        const seg = (a, b, ya, yb) => { if (b - a < 0.01 || yb - ya < 0.01) return; this._wallPart(g, ox0, oz0, e, a, b, ya, yb, col, off); };
+        let x = 0;
+        for (const h of hs) {
+            seg(x, h.a, y0, y1);
+            seg(h.a, h.b, y0, Math.max(y0, h.ya));
+            seg(h.a, h.b, Math.min(y1, h.yb), y1);
+            x = Math.max(x, h.b);
+        }
+        seg(x, e.L, y0, y1);
+    },
+    _wallPart(g, ox0, oz0, e, a, b, y0, y1, col, off) {
+        const P = (s, y) => [ox0 + e.x0 + e.ux * s + e.nx * off, y, oz0 + e.z0 + e.uz * s + e.nz * off];
+        g.quad(P(a, y0), P(b, y0), P(b, y1), P(a, y1), col, [e.nx, 0, e.nz]);
+    },
+    _inHole(holes, s, w) { return holes.some(h => s + w > h.a && s - w < h.b); },
+    // Cokół wystaje o 8 cm: pionowy pas + górna półka (pomija otwór drzwi)
+    _plinth(g, ox0, oz0, e, yF, col, holes) {
+        const o = 0.08, P = (s, y, off) => [ox0 + e.x0 + e.ux * s + e.nx * off, y, oz0 + e.z0 + e.uz * s + e.nz * off];
+        g.quad(P(0, yF + 0.02, o), P(e.L, yF + 0.02, o), P(e.L, yF + 0.02, 0), P(0, yF + 0.02, 0), col, [0, 1, 0]);
+    },
+    // Wnęka otworu: boki, nadproże, parapet (grubość muru T) + szyba/skrzydło cofnięte w głąb + ramka z przodu
+    _reveal(g, ox0, oz0, e, h, T, fill, frame, wallCol, stoneCol, window_) {
+        const P = (s, y, off) => [ox0 + e.x0 + e.ux * s + e.nx * off, y, oz0 + e.z0 + e.uz * s + e.nz * off];
+        const dark = [wallCol[0] * 0.72, wallCol[1] * 0.72, wallCol[2] * 0.72];
+        const d = window_ ? T * 0.8 : T * 0.6, fr = 0.1;
+        // boki
+        g.quad(P(h.a, h.ya, 0), P(h.a, h.ya, -T), P(h.a, h.yb, -T), P(h.a, h.yb, 0), dark, [e.ux, 0, e.uz]);
+        g.quad(P(h.b, h.ya, -T), P(h.b, h.ya, 0), P(h.b, h.yb, 0), P(h.b, h.yb, -T), dark, [-e.ux, 0, -e.uz]);
+        // nadproże (od dołu) i parapet / próg (od góry)
+        g.quad(P(h.a, h.yb, 0), P(h.a, h.yb, -T), P(h.b, h.yb, -T), P(h.b, h.yb, 0), dark, [0, -1, 0]);
+        g.quad(P(h.a, h.ya, -T), P(h.a, h.ya, 0), P(h.b, h.ya, 0), P(h.b, h.ya, -T), stoneCol, [0, 1, 0]);
+        // szyba / skrzydło drzwi w głębi
+        g.quad(P(h.a, h.ya, -d), P(h.b, h.ya, -d), P(h.b, h.yb, -d), P(h.a, h.yb, -d), fill, [e.nx, 0, e.nz]);
+        // ramka (cztery belki wokół otworu, z przodu ściany)
+        const o = 0.03, bar = (a, b, ya, yb) => g.quad(P(a, ya, o), P(b, ya, o), P(b, yb, o), P(a, yb, o), frame, [e.nx, 0, e.nz]);
+        bar(h.a - fr, h.a, h.ya - fr, h.yb + fr); bar(h.b, h.b + fr, h.ya - fr, h.yb + fr);
+        bar(h.a, h.b, h.yb, h.yb + fr); if (window_) bar(h.a, h.b, h.ya - fr, h.ya);
+    },
     // Pionowy pas ściany [y0,y1] wzdłuż krawędzi e, przesunięty o off na zewnątrz
     _wallQuad(g, ox0, oz0, e, y0, y1, col, off) {
         const ax = ox0 + e.x0 + e.nx * off, az = oz0 + e.z0 + e.nz * off, bx = ox0 + e.x1 + e.nx * off, bz = oz0 + e.z1 + e.nz * off;
