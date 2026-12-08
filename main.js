@@ -20,6 +20,7 @@ let heightField = null;
 let worker = null;
 let spawn = { x: 0, z: 0, info: null };      // pozycja startowa gracza we współrzędnych świata + opis źródła pozycji
 const getTerrainHeight = (gx, gz) => heightField.sample(gx, gz);
+const playerHeight = (gx, gz) => { const f = Buildings.floorAt(); return f != null ? f : heightField.sample(gx, gz); };   // w budynku: podłoga
 
 // Punkt zerowy świata = środek regionu (siatka ok. 22 x 22 km), w którym jest gracz - patrz geoService.regionOrigin.
 // Dzięki temu wszyscy gracze z tej okolicy dostają ten sam las, te same kamienie i te same chunki,
@@ -467,9 +468,10 @@ function animate() {
     Plants.update(clock.elapsedTime, playerGroup && playerGroup.position);   // wiatr + uginanie trawy pod graczem
     waterMaterial.uniforms.uTime.value = clock.elapsedTime;
 
-    playerController.update(delta, getTerrainHeight);
+    playerController.update(delta, playerHeight);
     Plants.resolveCollision(playerGroup.position);   // pnie drzew i krzaki są twarde
-    Buildings.resolveCollision(playerGroup.position);   // ściany budynków też
+    Buildings.resolveCollision(playerGroup.position, null, true);   // ściany budynków też (gracz może wejść drzwiami)
+    Buildings.update(delta, playerGroup.position, scene);          // drzwi otwierają się same
     avatar.update(delta, playerController.state);
     Enemies.update(delta, getTerrainHeight);          // wilki (z serwera) + pasek życia
     Multiplayer.update(delta, getTerrainHeight);     // wysyłanie pozycji + inni gracze

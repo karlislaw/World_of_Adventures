@@ -157,11 +157,20 @@ const Buildings = {
             for (const h of holes) {
                 this._reveal(g, ox0, oz0, e, h, T, h.door ? doorCol : glass, beamCol, wallCol, stoneCol, !h.door);
                 if (h.door) {
-                    door = { x: b.cx + e.x0 + e.ux * dc + e.nx * 0.5, z: b.cz + e.z0 + e.uz * dc + e.nz * 0.5, nx: e.nx, nz: e.nz };
+                    door = { x: b.cx + e.x0 + e.ux * dc, z: b.cz + e.z0 + e.uz * dc, nx: e.nx, nz: e.nz, ux: e.ux, uz: e.uz, hw: 0.55, y: groundY + 0.1, fy: groundY + 0.06 };
                     this._step(g, ox0, oz0, e, dc, stoneCol, yB, groundY + 0.25);
                 }
             }
         });
+
+        // ---- podłoga wnętrza (tylko gdy są drzwi) ----
+        if (door) {
+            const idx = this._earClip(pts, n), fy = door.fy, fc = this._rgb(0x6a4d34, 0.9 + seed * 0.2);
+            for (let i = 0; i < idx.length; i += 3) {
+                const a = idx[i], b2 = idx[i + 1], c2 = idx[i + 2];
+                g.floorTri([ox0 + pts[2 * a], fy, oz0 + pts[2 * a + 1]], [ox0 + pts[2 * b2], fy, oz0 + pts[2 * b2 + 1]], [ox0 + pts[2 * c2], fy, oz0 + pts[2 * c2 + 1]], fc);
+            }
+        }
 
         // ---- dach ----
         const roofPts = pts.slice();
@@ -209,7 +218,7 @@ const Buildings = {
         g.quad(P(h.a, h.yb, 0), P(h.a, h.yb, -T), P(h.b, h.yb, -T), P(h.b, h.yb, 0), dark, [0, -1, 0]);
         g.quad(P(h.a, h.ya, -T), P(h.a, h.ya, 0), P(h.b, h.ya, 0), P(h.b, h.ya, -T), stoneCol, [0, 1, 0]);
         // szyba / skrzydło drzwi w głębi
-        g.quad(P(h.a, h.ya, -d), P(h.b, h.ya, -d), P(h.b, h.yb, -d), P(h.a, h.yb, -d), fill, [e.nx, 0, e.nz]);
+        if (window_) g.quad(P(h.a, h.ya, -d), P(h.b, h.ya, -d), P(h.b, h.yb, -d), P(h.a, h.yb, -d), fill, [e.nx, 0, e.nz]);   // szyba (skrzydło drzwi jest ruchome - patrz update)
         // ramka (cztery belki wokół otworu, z przodu ściany)
         const o = 0.03, bar = (a, b, ya, yb) => g.quad(P(a, ya, o), P(b, ya, o), P(b, yb, o), P(a, yb, o), frame, [e.nx, 0, e.nz]);
         bar(h.a - fr, h.a, h.ya - fr, h.yb + fr); bar(h.b, h.b + fr, h.ya - fr, h.yb + fr);
@@ -382,10 +391,15 @@ const Buildings = {
     // =================================================================
     //  CZĘŚĆ 2: WYGLĄD I KOLIZJE (główny wątek, THREE)
     // =================================================================
-    _live: [],          // wpisy kolizji żywych chunków: { group, cols }
+    _live: [],          // żywe chunki: { group, cols, mesh }
+    _in: null,          // wpis kolizji budynku, w którym stoi gracz
+    _leaves: [], _pool: [], _t: 0, _scene: null,
 
     init() {
         this.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+        this.materialIn = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.BackSide });   // w środku: ściany i dach od zewnątrz znikają
+        this.leafMat = new THREE.MeshLambertMaterial({ color: 0x4a3020 });
+        this.leafGeo = new THREE.BoxGeometry(1.1, 2.1, 0.07); this.leafGeo.translate(0.55, 1.05, 0);   // zawias w punkcie 0
     },
 
     // Dodaje budynki chunka do grupy. data = wynik generate()
@@ -398,23 +412,105 @@ const Buildings = {
         const mesh = new THREE.Mesh(geo, this.material);
         mesh.castShadow = false;
         group.add(mesh);
-        if (data.cols && data.cols.length) { this._live.push({ group, cols: data.cols }); group.userData.buildingCols = data.cols; }
+        if (data.cols && data.cols.length) { this._live.push({ group, cols: data.cols, mesh }); group.userData.buildingCols = data.cols; }
     },
 
     // Wypycha pozycję (obiekt z x,z) poza ściany budynków. Zwraca true, gdy coś przesunęło.
-    resolveCollision(pos, radius) {
+    // canEnter = true tylko dla gracza: wolno mu wejść drzwiami, a w środku trzyma go wewnątrz ścian.
+    resolveCollision(pos, radius, canEnter) {
         const pr = radius == null ? this.config.playerRadius : radius;
         let moved = false;
-        for (let i = this._live.length - 1; i >= 0; i--) { if (!this._live[i].group.parent) this._live.splice(i, 1); }   // chunk usunięty
-        for (const { cols } of this._live) {
-            for (const c of cols) {
+        for (let i = this._live.length - 1; i >= 0; i--) { if (!this._live[i].group.parent) { if (this._in && this._live[i].cols.indexOf(this._in) >= 0) this._in = null; this._live.splice(i, 1); } }   // chunk usunięty
+        for (const ent of this._live) {
+            for (const c of ent.cols) {
                 const bb = c.bb;
-                if (pos.x < bb[0] - pr || pos.x > bb[2] + pr || pos.z < bb[1] - pr || pos.z > bb[3] + pr) continue;
-                if (this._push(c.pts, pos, pr)) moved = true;
+                if (pos.x < bb[0] - pr - 1 || pos.x > bb[2] + pr + 1 || pos.z < bb[1] - pr - 1 || pos.z > bb[3] + pr + 1) continue;
+                const D = c.door;
+                if (!canEnter || !D) { if (this._push(c.pts, pos, pr)) moved = true; continue; }
+                const rx = pos.x - D.x, rz = pos.z - D.z, s = rx * D.ux + rz * D.uz, d = rx * D.nx + rz * D.nz;   // s: wzdłuż ściany, d: na zewnątrz
+                const inGap = Math.abs(s) < D.hw;
+                if (c.in) {
+                    if (inGap && d > -pr - 0.05) { if (d > 0.35) this._setIn(ent, c, false); }       // w progu / wychodzi
+                    else if (this._pushIn(c.pts, pos, pr)) moved = true;
+                } else if (inGap && d < pr && d > -0.25) {
+                    // w drzwiach - przechodzi swobodnie
+                } else if (inGap && d <= -0.25 && d > -3) { this._setIn(ent, c, true); }
+                else if (this._push(c.pts, pos, pr)) moved = true;
             }
         }
         return moved;
     },
+    _setIn(ent, c, on) {
+        c.in = on;
+        if (on) { if (this._in && this._in !== c) { this._in.in = false; } this._in = c; }
+        else if (this._in === c) this._in = null;
+        for (const e of this._live) e.mesh.material = (on && e === ent) ? this.materialIn : this.material;
+    },
+    // Wysokość podłogi, gdy gracz jest w budynku (inaczej null = teren)
+    floorAt() { return this._in && this._in.door ? this._in.door.fy : null; },
+    // Trzyma punkt wewnątrz wielokąta (margines pr)
+    _pushIn(p, pos, pr) {
+        const n = p.length / 2;
+        let bd = 1e18, bx = 0, bz = 0;
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, ax = p[2 * i], az = p[2 * i + 1], dx = p[2 * j] - ax, dz = p[2 * j + 1] - az, l2 = dx * dx + dz * dz;
+            let t = l2 > 0 ? ((pos.x - ax) * dx + (pos.z - az) * dz) / l2 : 0; t = Math.max(0, Math.min(1, t));
+            const qx = ax + dx * t, qz = az + dz * t, d2 = (pos.x - qx) * (pos.x - qx) + (pos.z - qz) * (pos.z - qz);
+            if (d2 < bd) { bd = d2; bx = qx; bz = qz; }
+        }
+        let inside = false;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+            const xi = p[2 * i], zi = p[2 * i + 1], xj = p[2 * j], zj = p[2 * j + 1];
+            if ((zi > pos.z) !== (zj > pos.z) && pos.x < (xj - xi) * (pos.z - zi) / (zj - zi) + xi) inside = !inside;
+        }
+        const d = Math.sqrt(bd);
+        if (inside && d >= pr) return false;
+        if (d < 1e-5) return false;
+        const ix = inside ? (pos.x - bx) / d : (bx - pos.x) / d, iz = inside ? (pos.z - bz) / d : (bz - pos.z) / d;   // kierunek do wnętrza
+        pos.x = bx + ix * pr; pos.z = bz + iz * pr;
+        return true;
+    },
+
+    // Drzwi: ruchome skrzydła (pula) w pobliżu gracza, otwierają się same do środka
+    update(delta, pos, scene) {
+        if (!pos || !this.leafGeo) return;
+        this._scene = this._scene || scene;
+        if (!this._scene) return;
+        this._t -= delta;
+        if (this._t <= 0) {
+            this._t = 0.3;
+            const cand = [];
+            for (const ent of this._live) for (const c of ent.cols) {
+                if (!c.door) continue;
+                const dx = c.door.x - pos.x, dz = c.door.z - pos.z, d2 = dx * dx + dz * dz;
+                if (d2 < 3600) cand.push([d2, c]);
+            }
+            cand.sort((a, b) => a[0] - b[0]);
+            const want = cand.slice(0, 10).map(x => x[1]);
+            for (let i = this._leaves.length - 1; i >= 0; i--) {
+                if (want.indexOf(this._leaves[i].c) < 0) { this._leaves[i].mesh.visible = false; this._pool.push(this._leaves[i].mesh); this._leaves.splice(i, 1); }
+            }
+            for (const c of want) {
+                if (this._leaves.some(l => l.c === c)) continue;
+                let m = this._pool.pop();
+                if (!m) { m = new THREE.Mesh(this.leafGeo, this.leafMat); this._scene.add(m); }
+                m.visible = true;
+                this._leaves.push({ c, mesh: m, a: c.in ? 1.75 : 0 });
+            }
+        }
+        const T = this.config.wallT * 0.6;
+        for (const l of this._leaves) {
+            const D = l.c.door, dx = D.x - pos.x, dz = D.z - pos.z;
+            const target = (dx * dx + dz * dz < 2.6 * 2.6) ? 1.75 : 0;
+            const step = delta * 3.5;
+            l.a += Math.max(-step, Math.min(step, target - l.a));
+            const co = Math.cos(l.a), si = Math.sin(l.a);
+            const ddx = D.ux * co - D.nx * si, ddz = D.uz * co - D.nz * si;
+            l.mesh.position.set(D.x - D.ux * D.hw - D.nx * T, D.y, D.z - D.uz * D.hw - D.nz * T);
+            l.mesh.rotation.y = Math.atan2(-ddz, ddx);
+        }
+    },
+
     // Wypycha punkt poza wielokąt (plus promień): najbliższy punkt na obrysie + kierunek na zewnątrz
     _push(p, pos, pr) {
         const n = p.length / 2;
@@ -448,8 +544,12 @@ class _Mesh {
         let nx, ny, nz;
         if (nrm) { nx = nrm[0]; ny = nrm[1]; nz = nrm[2]; }
         else { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]; nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; if (autoUp && ny < 0) { nx = -nx; ny = -ny; nz = -nz; } }
+        { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+          if ((uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz < 0) { const t = b; b = c; c = t; } }   // winding zgodny z normalną (front = na zewnątrz)
         for (const v of [a, b, c]) { this.p.push(v[0], v[1], v[2]); this.n.push(nx, ny, nz); this.c.push(col[0], col[1], col[2]); }
     }
+    // podłoga: widoczna z góry także gdy budynek jest przeźroczysty (BackSide)
+    floorTri(a, b, c, col) { this.tri(a, b, c, col, [0, -1, 0]); }   // front od dołu => od góry tył: shader odwraca normalną w górę
     quad(a, b, c, d, col, nrm) { this.tri(a, b, c, col, nrm); this.tri(a, c, d, col, nrm); }
     finish(cols) { return { p: new Float32Array(this.p), n: new Float32Array(this.n), c: new Float32Array(this.c), cols }; }
 }
