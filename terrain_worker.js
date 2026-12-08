@@ -407,7 +407,7 @@ function generateChunkData(cx, cz) {
     const { foliage, trees: treeArr, flowers, bushes } = Plants.generate(ctx);    // plants.js
     const stones = Stones.generate(ctx);                                          // stones.js
 
-    const transfer = [vertices.buffer, colors.buffer, mats.buffer, indices.buffer, foliage.buffer, treeArr.buffer, flowers.buffer, bushes.buffer, stones.buffer];
+    const transfer = [vertices.buffer, colors.buffer, mats.buffer, indices.buffer, foliage.buffer, treeArr.buffer, flowers.buffer, bushes.buffer, stones.buffer].concat(Buildings.transferList(buildingsData));
     if (waterVertices) { transfer.push(waterVertices.buffer, waterIndices.buffer); }
 
     return {

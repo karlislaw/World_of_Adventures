@@ -175,6 +175,7 @@ const Enemies = {
             if (dist > 20) { g.position.x = w.tx; g.position.z = w.tz; } else { g.position.x += dx * k; g.position.z += dz * k; }
             // lekka kolizja kosmetyczna z drzewami/krzakami (serwer nie zna mapy)
             if (typeof Plants !== 'undefined' && Plants.resolveCollision) { try { Plants.resolveCollision(g.position, 0.3); } catch (e) {} }
+            if (typeof Buildings !== 'undefined' && Buildings.resolveCollision) { try { Buildings.resolveCollision(g.position, 0.5); } catch (e) {} }
             const h = getHeight ? getHeight(g.position.x, g.position.z) : 0;
             g.position.y = w.y === null ? h : g.position.y + (h - g.position.y) * Math.min(1, delta * 12); w.y = g.position.y;
             let dr = w.rot - g.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); g.rotation.y += dr * k;

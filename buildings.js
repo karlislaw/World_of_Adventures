@@ -1,39 +1,54 @@
 // =====================================================================
-//  BUILDINGS - budynki z OSM.
-//  Wszystko o budynkach jest tutaj: umieszczenie na terenie (generowanie) i wygląd (materiały, bryła).
-//  Dane o samym obrysie i wysokości (z tagów OSM) przygotowuje osm_parser.js.
+//  BUILDINGS - budynki z OSM w stylu fantasy / średniowiecznym.
+//  Wszystko o budynkach jest tutaj: generowanie bryły (ściany, dach, okna, drzwi, detale), wygląd i kolizje.
+//  Dane o obrysie, wysokości i typie (tagi OSM) przygotowuje osm_parser.js.
 //
 //  Plik ładowany w DWÓCH miejscach:
-//   - terrain_worker.js (importScripts)  -> używa Buildings.generate() i isBlocked()
-//   - index.html (główny wątek)          -> używa Buildings.init() i build()
-//  Dlatego część "generowanie" NIE WOLNO używać THREE, a obiekty THREE powstają dopiero w init().
+//   - terrain_worker.js (importScripts)  -> Buildings.generate() zbiera siatkę budynków chunka (bez THREE!), isBlocked()
+//   - index.html (główny wątek)          -> Buildings.init(), build(), resolveCollision()
 //
-//  Kontrakt danych (generate -> build), lista obiektów:
-//    { x, y, z, h, pts }
-//      x, z  - środek budynku względem rogu chunka [m]
-//      y     - wysokość podstawy (najniższy punkt terenu pod obrysem)
-//      h     - wysokość ścian [m]
-//      pts   - obrys względem środka: [x0, z0, x1, z1, ...]
+//  Wejście generate(): ctx.ownBuildings = { cx, cz, pts, h, r, k, rs, bc } (współrzędne świata),
+//    k = tag building (house, church, barn...), rs = roof:shape, bc = building:colour (#rrggbb) albo undefined.
+//  Wyjście generate() (przesyłane do głównego wątku, bufory idą jako transfer):
+//    { p: Float32Array (pozycje, trójkąty bez indeksów, współrzędne względem rogu chunka),
+//      n: Float32Array (normalne płaskie), c: Float32Array (kolory wierzchołków),
+//      cols: [ { pts:[x,z,...] (świat), bb:[minx,minz,maxx,maxz], door:{x,z,nx,nz} | null } ] }   // obrysy do kolizji + drzwi (pod przyszłe wnętrza)
+//
+//  Wygląd: kolory w tabeli STYLE poniżej (ściany/dach/belki wg typu budynku), kształt dachu z obrysu i tagu roof:shape.
+//  Nowy typ budynku: dopisz do KINDS (typ OSM -> styl). Nowy detal: dopisz w _wallDetails / _roof.
 // =====================================================================
 const Buildings = {
 
     config: {
-        sink: 1.0       // [m] o ile budynek wchodzi w ziemię, żeby nie wisiał na zboczu
+        sink: 1.0,            // [m] o ile budynek wchodzi w ziemię, żeby nie wisiał na zboczu
+        foundation: 0.9,      // [m] wysokość kamiennego cokołu
+        floorH: 3.2,          // [m] wysokość kondygnacji (okna co kondygnację)
+        eaves: 0.45,          // [m] okap dachu
+        playerRadius: 0.4     // [m] promień gracza przy kolizji ze ścianami
+    },
+
+    // Style: ściany (paleta), dach (paleta), belki, cokół, pochylenie dachu, czy ma okna / belkowanie
+    STYLE: {
+        house:  { wall: [0xe0d2b4, 0xd8c39a, 0xcdb99a, 0xe8dcc0, 0xc9a98a], roof: [0x8a3f33, 0x7a4a3a, 0xa8553f, 0xb59a5a, 0x6b6f73], beam: 0x4a3426, stone: 0x8d8a82, pitch: 0.8, timber: true, windows: 1 },
+        barn:   { wall: [0x8a6a4a, 0x7d6045, 0x94754f], roof: [0x6e4f35, 0x5e4630, 0x8a7a50], beam: 0x4a3426, stone: 0x7d7a72, pitch: 0.55, timber: false, windows: 0.25 },
+        church: { wall: [0xb7b2a8, 0xaaa59b, 0xc2bdb2], roof: [0x4a5560, 0x55606b, 0x5b4a45], beam: 0x7c776d, stone: 0x8b867c, pitch: 1.15, timber: false, windows: 1 },
+        stone:  { wall: [0x9a9488, 0x8f8a7e, 0xa59f92], roof: [0x55606b, 0x4a5560, 0x6b4a40], beam: 0x6f6a60, stone: 0x7f7a70, pitch: 0.45, timber: false, windows: 0.8 },
+        shed:   { wall: [0x8a6a4a, 0x9a7a55, 0x7d6045], roof: [0x6e4f35, 0x5e4630], beam: 0x4a3426, stone: 0x7d7a72, pitch: 0.35, timber: false, windows: 0 }
+    },
+    KINDS: {
+        church: 'church', chapel: 'church', cathedral: 'church', monastery: 'church', temple: 'church', mosque: 'church', synagogue: 'church',
+        barn: 'barn', farm: 'barn', farm_auxiliary: 'barn', stable: 'barn', cowshed: 'barn', sty: 'barn', greenhouse: 'barn', silo: 'stone',
+        industrial: 'stone', warehouse: 'stone', commercial: 'stone', retail: 'stone', office: 'stone', school: 'stone', university: 'stone', hospital: 'stone',
+        civic: 'stone', public: 'stone', government: 'stone', fire_station: 'stone', train_station: 'stone', hotel: 'stone', supermarket: 'stone', kindergarten: 'stone',
+        garage: 'shed', garages: 'shed', carport: 'shed', shed: 'shed', hut: 'shed', cabin: 'shed', roof: 'shed', service: 'shed', kiosk: 'shed'
     },
 
     // =================================================================
     //  CZĘŚĆ 1: GENEROWANIE (worker, bez THREE)
-    //
-    //  ctx:
-    //    ox, oz              róg chunka [m]
-    //    ownBuildings        budynki, których środek leży w tym chunku (z osm_parser.js:
-    //                        { cx, cz, pts, h, r }, współrzędne świata)
-    //    heightAt(gx,gz)     wysokość terenu
     // =================================================================
     generate(ctx) {
-        const out = [];
+        const g = new _Mesh(), cols = [];
         for (const b of ctx.ownBuildings) {
-            // podstawa na najniższym punkcie terenu pod obrysem
             let minH = Infinity;
             const p = b.pts;
             for (let i = 0; i < p.length; i += 2) {
@@ -41,10 +56,16 @@ const Buildings = {
                 if (hh < minH) minH = hh;
             }
             if (!isFinite(minH)) minH = ctx.heightAt(b.cx, b.cz);
-            out.push({ x: b.cx - ctx.ox, y: minH, z: b.cz - ctx.oz, h: b.h, pts: p });
+            try {
+                const info = this._building(g, b, minH - this.config.sink, minH, ctx.ox, ctx.oz);
+                if (info) cols.push(info);
+            } catch (err) { /* zepsuty obrys z OSM - pomijamy ten budynek */ }
         }
-        return out;
+        return g.finish(cols);
     },
+
+    // bufory do transferu z workera
+    transferList(data) { return data ? [data.p.buffer, data.n.buffer, data.c.buffer] : []; },
 
     // Czy punkt jest zajęty przez budynek (z marginesem). Używane przez rośliny.
     // near - lista budynków { cx, cz, r } z okolicy chunka
@@ -57,42 +78,333 @@ const Buildings = {
         return false;
     },
 
-    // =================================================================
-    //  CZĘŚĆ 2: WYGLĄD (główny wątek, THREE)
-    // =================================================================
+    _hash(x, z) { let h = (Math.floor(x * 7.3) * 374761393 + Math.floor(z * 5.1) * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; },
+    _rgb(hex, k) { k = k || 1; return [Math.min(1, (hex >> 16 & 255) / 255 * k), Math.min(1, (hex >> 8 & 255) / 255 * k), Math.min(1, (hex & 255) / 255 * k)]; },
+    _pick(arr, r) { return arr[Math.min(arr.length - 1, Math.floor(r * arr.length))]; },
 
-    // Tworzy współdzielone materiały. Wywołać raz, po załadowaniu THREE.
+    // Jeden budynek: ściany z cokołem, belki, okna, drzwi, dach, komin. Zwraca wpis do kolizji.
+    _building(g, b, baseY, groundY, ox, oz) {
+        const C = this.config;
+        let pts = b.pts.slice();
+        const n = pts.length / 2;
+        if (n < 3) return null;
+        // obrys przeciwnie do wskazówek (A>0), żeby normalne "na zewnątrz" liczyły się jednakowo
+        let A = 0;
+        for (let i = 0; i < n; i++) { const j = (i + 1) % n; A += pts[2 * i] * pts[2 * j + 1] - pts[2 * j] * pts[2 * i + 1]; }
+        if (Math.abs(A) < 4) return null;
+        if (A < 0) { const r = []; for (let i = n - 1; i >= 0; i--) r.push(pts[2 * i], pts[2 * i + 1]); pts = r; A = -A; }
+        const area = A / 2;
+
+        const seed = this._hash(b.cx, b.cz), seed2 = this._hash(b.cz + 11.7, b.cx - 3.3);
+        const kind = this.KINDS[b.k] || (b.k === 'yes' || !b.k ? (area > 450 ? 'stone' : area < 14 ? 'shed' : 'house') : 'house');
+        const S = this.STYLE[kind];
+        const custom = typeof b.bc === 'string' && /^#[0-9a-f]{6}$/i.test(b.bc) ? parseInt(b.bc.slice(1), 16) : null;
+        const wallHex = custom != null ? custom : this._pick(S.wall, seed), wallVar = 0.94 + seed2 * 0.1;
+        const wallCol = this._rgb(wallHex, wallVar), stoneCol = this._rgb(S.stone, 0.92 + seed * 0.12), beamCol = this._rgb(S.beam), glass = this._rgb(0x1b2430), doorCol = this._rgb(0x4a3020);
+        const roofHex = this._pick(S.roof, seed2), roofCol = this._rgb(roofHex);
+        const topY = groundY + Math.max(3, b.h), yB = baseY, yF = groundY + C.foundation;
+        const ox0 = b.cx - ox, oz0 = b.cz - oz;        // środek budynku względem rogu chunka
+        const P = (lx, lz) => [ox0 + lx, 0, oz0 + lz];
+
+        // ---- ściany: cokół + ściana + belki + okna ----
+        let longest = -1, longL = 0, doorEdge = -1;
+        const E = [];
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, x0 = pts[2 * i], z0 = pts[2 * i + 1], x1 = pts[2 * j], z1 = pts[2 * j + 1];
+            const dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz);
+            if (L < 0.05) continue;
+            const e = { x0, z0, x1, z1, L, ux: dx / L, uz: dz / L, nx: dz / L, nz: -dx / L };
+            E.push(e);
+            if (L > longL) { longL = L; longest = E.length - 1; }
+        }
+        // drzwi: na jednej z dłuższych ścian (deterministycznie); z reguły na najdłuższej
+        if (E.length) { doorEdge = longest; const alt = E.findIndex((e, k) => k !== longest && e.L > longL * 0.85); if (alt >= 0 && seed > 0.6) doorEdge = alt; if (longL < 2.2) doorEdge = -1; }
+        let door = null;
+        const floors = Math.max(1, Math.round((topY - yF) / C.floorH));
+        E.forEach((e, ei) => {
+            const q = (y0, y1, col, off) => this._wallQuad(g, ox0, oz0, e, y0, y1, col, off || 0);
+            q(yB, yF, stoneCol);                              // cokół (od dołu schowany w ziemi)
+            const fh = (topY - yF) / floors;
+            for (let f = 0; f < floors; f++) {
+                const y0 = yF + f * fh, y1 = y0 + fh;
+                const bandH = f > 0 && S.timber ? 0.22 : 0;
+                q(y0, y1, wallCol);
+                if (bandH) q(y0 - bandH / 2, y0 + bandH / 2, beamCol, 0.05);          // belka stropowa
+            }
+            if (S.timber && e.L > 3) {                          // słupy belkowania: narożniki + co ~2,8 m
+                const m = Math.max(0, Math.round(e.L / 2.8) - 1);
+                for (let k = 0; k <= m + 1; k++) { const t = k / (m + 1); this._post(g, ox0, oz0, e, t * e.L, 0.14, yF, topY, beamCol); }
+            } else { this._post(g, ox0, oz0, e, 0.1, 0.12, yF, topY, stoneCol); this._post(g, ox0, oz0, e, e.L - 0.1, 0.12, yF, topY, stoneCol); }
+            // okna i drzwi
+            const winRate = S.windows;
+            const isDoor = ei === doorEdge;
+            if (isDoor) {
+                const dc = e.L * (0.3 + 0.4 * this._hash(b.cx + ei, b.cz)), dh = Math.min(2.2, fh * 0.75);
+                this._opening(g, ox0, oz0, e, dc, 0.55, groundY + 0.1, groundY + 0.1 + dh, doorCol, beamCol, 0.07, false);
+                door = { x: b.cx + e.x0 + e.ux * dc + e.nx * 0.5, z: b.cz + e.z0 + e.uz * dc + e.nz * 0.5, nx: e.nx, nz: e.nz };
+                this._step(g, ox0, oz0, e, dc, stoneCol, yB, groundY + 0.25);
+            }
+            if (winRate > 0 && e.L > 2.4) {
+                const per = Math.max(1, Math.floor((e.L - 0.8) / (kind === 'church' ? 4.2 : 2.7)));
+                for (let f = 0; f < floors; f++) {
+                    for (let k = 0; k < per; k++) {
+                        const c = e.L * (k + 0.5) / per;
+                        if (isDoor && f === 0 && Math.abs(c - (e.L * (0.3 + 0.4 * this._hash(b.cx + ei, b.cz)))) < 1.5) continue;
+                        if (this._hash(b.cx + ei * 3 + k, b.cz + f) > winRate) continue;
+                        const y0 = yF + f * fh + 0.9, tall = kind === 'church';
+                        this._opening(g, ox0, oz0, e, c, tall ? 0.4 : 0.5, y0, y0 + (tall ? 2.0 : 1.2), glass, beamCol, 0.05, true);
+                    }
+                }
+            }
+        });
+
+        // ---- dach ----
+        const roofPts = pts.slice();
+        this._roof(g, { pts: roofPts, n, area, ox0, oz0, topY, kind, S, wallCol, roofCol, roofHex, beamCol, stoneCol, seed, seed2, rs: b.rs, wallH: topY - groundY });
+
+        // kolizja: obrys w świecie + drzwi
+        let minx = 1e9, minz = 1e9, maxx = -1e9, maxz = -1e9;
+        const wp = [];
+        for (let i = 0; i < n; i++) { const x = b.cx + pts[2 * i], z = b.cz + pts[2 * i + 1]; wp.push(x, z); minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
+        return { pts: wp, bb: [minx, minz, maxx, maxz], door };
+    },
+
+    // Pionowy pas ściany [y0,y1] wzdłuż krawędzi e, przesunięty o off na zewnątrz
+    _wallQuad(g, ox0, oz0, e, y0, y1, col, off) {
+        const ax = ox0 + e.x0 + e.nx * off, az = oz0 + e.z0 + e.nz * off, bx = ox0 + e.x1 + e.nx * off, bz = oz0 + e.z1 + e.nz * off;
+        g.quad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], col, [e.nx, 0, e.nz]);
+    },
+    // Słup (cienka belka pionowa) w odległości s od początku krawędzi
+    _post(g, ox0, oz0, e, s, w, y0, y1, col) {
+        const o = 0.06, a = Math.max(0, s - w / 2), b = Math.min(e.L, s + w / 2);
+        const ax = ox0 + e.x0 + e.ux * a + e.nx * o, az = oz0 + e.z0 + e.uz * a + e.nz * o, bx = ox0 + e.x0 + e.ux * b + e.nx * o, bz = oz0 + e.z0 + e.uz * b + e.nz * o;
+        g.quad([ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az], col, [e.nx, 0, e.nz]);
+    },
+    // Otwór (okno/drzwi) o połowie szerokości hw wokół punktu c: ciemna płyta + ramka z belki
+    _opening(g, ox0, oz0, e, c, hw, y0, y1, fill, frame, off, mullion) {
+        const fr = 0.1;
+        const quad = (a, b, ya, yb, col, o) => {
+            const ax = ox0 + e.x0 + e.ux * a + e.nx * o, az = oz0 + e.z0 + e.uz * a + e.nz * o, bx = ox0 + e.x0 + e.ux * b + e.nx * o, bz = oz0 + e.z0 + e.uz * b + e.nz * o;
+            g.quad([ax, ya, az], [bx, ya, bz], [bx, yb, bz], [ax, yb, az], col, [e.nx, 0, e.nz]);
+        };
+        quad(c - hw - fr, c + hw + fr, y0 - fr, y1 + fr, frame, off - 0.02);   // ramka
+        quad(c - hw, c + hw, y0, y1, fill, off);                               // szyba / skrzydło
+        if (mullion) quad(c - 0.03, c + 0.03, y0, y1, frame, off + 0.01);   // słupek okna
+    },
+    _step(g, ox0, oz0, e, c, col, yB, yTop) {   // kamienny stopień przed drzwiami (od dołu sięga ziemi na stoku)
+        const ax = ox0 + e.x0 + e.ux * (c - 0.8), az = oz0 + e.z0 + e.uz * (c - 0.8), bx = ox0 + e.x0 + e.ux * (c + 0.8), bz = oz0 + e.z0 + e.uz * (c + 0.8), d = 0.55;
+        const ox = e.nx * d, oz = e.nz * d;
+        g.quad([ax, yTop, az], [bx, yTop, bz], [bx + ox, yTop, bz + oz], [ax + ox, yTop, az + oz], col, [0, 1, 0]);
+        g.quad([ax + ox, yB, az + oz], [bx + ox, yB, bz + oz], [bx + ox, yTop, bz + oz], [ax + ox, yTop, az + oz], col, [e.nx, 0, e.nz]);
+        g.quad([ax, yB, az], [ax + ox, yB, az + oz], [ax + ox, yTop, az + oz], [ax, yTop, az], col, [-e.ux, 0, -e.uz]);
+        g.quad([bx + ox, yB, bz + oz], [bx, yB, bz], [bx, yTop, bz], [bx + ox, yTop, bz + oz], col, [e.ux, 0, e.uz]);
+    },
+
+    // ---- dach: dwuspadowy / czterospadowy / piramidowy (obrys ~prostokątny), wachlarz (gwiaździsty), płaski z attyką (reszta) ----
+    _roof(g, r) {
+        const C = this.config, { pts, n, area, ox0, oz0, topY, S, roofCol, seed, kind } = r;
+        // minimalny prostokąt obejmujący (OBB) po kierunkach krawędzi
+        let best = null;
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, dx = pts[2 * j] - pts[2 * i], dz = pts[2 * j + 1] - pts[2 * i + 1], L = Math.hypot(dx, dz);
+            if (L < 0.5) continue;
+            const ux = dx / L, uz = dz / L;
+            let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+            for (let k = 0; k < n; k++) { const a = pts[2 * k] * ux + pts[2 * k + 1] * uz, b = -pts[2 * k] * uz + pts[2 * k + 1] * ux; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+            const ar = (a1 - a0) * (b1 - b0);
+            if (!best || ar < best.ar) best = { ar, ux, uz, a0, a1, b0, b1 };
+        }
+        if (!best) return;
+        const rectish = area / best.ar > 0.8 && n <= 10;
+        let shape = r.rs === 'flat' || r.rs === 'skillion' ? 'flat' : null;
+        if (rectish && shape !== 'flat') {
+            // oś długa U i prostopadła V (V = (-Uz, Ux)); zakresy współrzędnych w tych osiach
+            let U, la0, la1, lb0, lb1;
+            if (best.a1 - best.a0 >= best.b1 - best.b0) { U = [best.ux, best.uz]; la0 = best.a0; la1 = best.a1; lb0 = best.b0; lb1 = best.b1; }
+            else { U = [-best.uz, best.ux]; la0 = best.b0; la1 = best.b1; lb0 = -best.a1; lb1 = -best.a0; }
+            const A2 = (la1 - la0) / 2, B2 = (lb1 - lb0) / 2;
+            const hip = r.rs === 'hipped' || r.rs === 'pyramidal' || r.rs === 'half-hipped' || (r.rs !== 'gabled' && (kind === 'house' && seed > 0.62));
+            const squareish = B2 / A2 > 0.8;
+            this._roofRect(g, { ox0, oz0, topY, ca: (la0 + la1) / 2, cb: (lb0 + lb1) / 2, A2, B2, U, hip: hip || squareish, pitch: S.pitch * (kind === 'church' && squareish ? 1.6 : 1), roofCol, wallCol: r.wallCol, beamCol: r.beamCol, stoneCol: r.stoneCol, chimney: kind !== 'church' && this._hash(seed * 91, seed * 17) > 0.45 });
+            return;
+        }
+        // nieregularny obrys: wachlarz do punktu nad środkiem, jeśli obrys jest gwiaździsty względem środka ciężkości, inaczej dach płaski z attyką
+        let gx = 0, gz = 0; for (let i = 0; i < n; i++) { gx += pts[2 * i]; gz += pts[2 * i + 1]; } gx /= n; gz /= n;
+        if (shape !== 'flat' && area < 260 && this._starShaped(pts, n, gx, gz)) {
+            let rad = 0; for (let i = 0; i < n; i++) rad = Math.max(rad, Math.hypot(pts[2 * i] - gx, pts[2 * i + 1] - gz));
+            const h = Math.min(5.5, rad * S.pitch * 0.9), apex = [ox0 + gx, topY + h, oz0 + gz];
+            for (let i = 0; i < n; i++) {
+                const j = (i + 1) % n, ax = pts[2 * i], az = pts[2 * i + 1], bx = pts[2 * j], bz = pts[2 * j + 1];
+                const e = C.eaves / Math.max(1, Math.hypot(ax - gx, az - gz)), f = C.eaves / Math.max(1, Math.hypot(bx - gx, bz - gz));
+                const A = [ox0 + ax + (ax - gx) * e, topY - 0.15, oz0 + az + (az - gz) * e], B = [ox0 + bx + (bx - gx) * f, topY - 0.15, oz0 + bz + (bz - gz) * f];
+                g.tri(A, B, apex, this._shade(roofCol, i), null, true);
+            }
+            return;
+        }
+        this._flatRoof(g, r);
+    },
+    _shade(c, i) { const k = i % 2 ? 0.93 : 1; return [c[0] * k, c[1] * k, c[2] * k]; },
+    _starShaped(pts, n, gx, gz) {
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, ax = pts[2 * i] - gx, az = pts[2 * i + 1] - gz, bx = pts[2 * j] - gx, bz = pts[2 * j + 1] - gz;
+            if (ax * bz - az * bx < -1e-6) return false;        // krawędź "wstecz" względem środka -> wklęsłość
+        }
+        return true;
+    },
+
+    // Prostokątny dach: grzbiet wzdłuż osi u, okap config.eaves, tło dachówek (paski), szczyty w kolorze ściany, komin
+    _roofRect(g, o) {
+        const C = this.config, { ox0, oz0, topY, ca, cb, A2, B2, U, hip, pitch, roofCol, wallCol, chimney } = o;
+        const ev = C.eaves, a = A2 + ev, b = B2 + ev;
+        const rh = Math.min(6.5, Math.max(1.0, B2 * pitch));
+        const rl = hip ? Math.max(0, A2 - B2 * 0.9) : A2 + ev;           // półdługość grzbietu
+        const ux = U[0], uz = U[1], vx = -uz, vz = ux;                   // oś długa i prostopadła
+        const L = (s, t, y) => [ox0 + (ca + s) * ux + (cb + t) * vx, y, oz0 + (ca + s) * uz + (cb + t) * vz];
+        const y0 = topY - 0.15, y1 = topY + rh;
+        const stripes = (p0, p1, p2, p3, nrm) => {      // połać z paskami dachówek wzdłuż spadku (p0,p1 = dolna krawędź, p3,p2 = górna)
+            const rows = Math.max(2, Math.min(8, Math.round(Math.hypot(p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]) / 0.65)));
+            for (let k = 0; k < rows; k++) {
+                const t0 = k / rows, t1 = (k + 1) / rows, mix = (A, B, t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t];
+                const col = k % 2 ? [roofCol[0] * 0.9, roofCol[1] * 0.9, roofCol[2] * 0.9] : roofCol;
+                g.quad(mix(p0, p3, t0), mix(p1, p2, t0), mix(p1, p2, t1), mix(p0, p3, t1), col, nrm);
+            }
+        };
+        const norm = (p, q, r2) => { const ax = q[0] - p[0], ay = q[1] - p[1], az = q[2] - p[2], bx = r2[0] - p[0], by = r2[1] - p[1], bz = r2[2] - p[2]; let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const l = Math.hypot(nx, ny, nz) || 1; if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; } return [nx / l, ny / l, nz / l]; };
+        // dwie długie połacie
+        for (const sgn of [1, -1]) {
+            const e0 = L(-a, sgn * b, y0), e1 = L(a, sgn * b, y0), r1 = L(rl, 0, y1), r0 = L(-rl, 0, y1);
+            stripes(e0, e1, r1, r0, norm(e0, e1, r1));
+        }
+        if (hip) {
+            for (const sgn of [1, -1]) {
+                const c0 = L(sgn * a, -b, y0), c1 = L(sgn * a, b, y0), t0 = L(sgn * rl, 0, y1);
+                g.tri(c0, c1, t0, [roofCol[0] * 0.95, roofCol[1] * 0.95, roofCol[2] * 0.95], norm(c0, c1, t0), true);
+            }
+        } else {
+            for (const sgn of [1, -1]) {            // szczyty (ściana trójkątna) + deska wiatrowa
+                const w0 = L(sgn * A2, -B2, topY - 0.15), w1 = L(sgn * A2, B2, topY - 0.15), wt = L(sgn * A2, 0, y1 - 0.08);
+                g.tri(w0, w1, wt, wallCol, [sgn * ux, 0, sgn * uz], true);
+            }
+        }
+        if (chimney) {
+            const s = hip ? Math.min(rl * 0.5, 2) : A2 * 0.45, sz = 0.35, cy0 = topY, cy1 = y1 + 1.1, sc = o.stoneCol, cap = [sc[0] * 0.7, sc[1] * 0.7, sc[2] * 0.7];
+            const c = [L(s - sz, -sz, 0), L(s + sz, -sz, 0), L(s + sz, sz, 0), L(s - sz, sz, 0)];
+            for (let i = 0; i < 4; i++) {
+                const p = c[i], q = c[(i + 1) % 4], nx = q[2] - p[2], nz = -(q[0] - p[0]);
+                const l = Math.hypot(nx, nz) || 1;
+                g.quad([p[0], cy0, p[2]], [q[0], cy0, q[2]], [q[0], cy1, q[2]], [p[0], cy1, p[2]], sc, [nx / l, 0, nz / l]);
+            }
+            g.quad([c[0][0], cy1, c[0][2]], [c[1][0], cy1, c[1][2]], [c[2][0], cy1, c[2][2]], [c[3][0], cy1, c[3][2]], cap, [0, 1, 0]);
+        }
+    },
+
+    // Dach płaski z attyką (blanki) dla dużych / nieregularnych obrysów: wypełnienie obrysu (ear clipping) + niski mur
+    _flatRoof(g, r) {
+        const { pts, n, ox0, oz0, topY, stoneCol, roofCol } = r;
+        const idx = this._earClip(pts, n), y = topY + 0.05;
+        for (let i = 0; i < idx.length; i += 3) {
+            const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+            g.tri([ox0 + pts[2 * a], y, oz0 + pts[2 * a + 1]], [ox0 + pts[2 * b], y, oz0 + pts[2 * b + 1]], [ox0 + pts[2 * c], y, oz0 + pts[2 * c + 1]], roofCol, [0, 1, 0], true);
+        }
+        const hgt = 0.55;
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, x0 = pts[2 * i], z0 = pts[2 * i + 1], x1 = pts[2 * j], z1 = pts[2 * j + 1], dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz) || 1, nx = dz / L, nz = -dx / L;
+            g.quad([ox0 + x0, topY, oz0 + z0], [ox0 + x1, topY, oz0 + z1], [ox0 + x1, topY + hgt, oz0 + z1], [ox0 + x0, topY + hgt, oz0 + z0], stoneCol, [nx, 0, nz]);
+        }
+    },
+    _earClip(pts, n) {      // obrys CCW (A>0): proste obcinanie uszu, wystarczające dla obrysów budynków
+        const V = []; for (let i = 0; i < n; i++) V.push(i);
+        const out = [], cross = (a, b, c) => (pts[2 * b] - pts[2 * a]) * (pts[2 * c + 1] - pts[2 * a + 1]) - (pts[2 * b + 1] - pts[2 * a + 1]) * (pts[2 * c] - pts[2 * a]);
+        const inTri = (p, a, b, c) => cross(a, b, p) >= -1e-9 && cross(b, c, p) >= -1e-9 && cross(c, a, p) >= -1e-9;
+        let guard = n * n + 10;
+        while (V.length > 3 && guard-- > 0) {
+            let cut = false;
+            for (let i = 0; i < V.length; i++) {
+                const a = V[(i + V.length - 1) % V.length], b = V[i], c = V[(i + 1) % V.length];
+                if (cross(a, b, c) <= 1e-9) continue;
+                let ok = true;
+                for (const p of V) { if (p === a || p === b || p === c) continue; if (inTri(p, a, b, c)) { ok = false; break; } }
+                if (!ok) continue;
+                out.push(a, b, c); V.splice(i, 1); cut = true; break;
+            }
+            if (!cut) break;
+        }
+        if (V.length === 3) out.push(V[0], V[1], V[2]);
+        return out;
+    },
+
+    // =================================================================
+    //  CZĘŚĆ 2: WYGLĄD I KOLIZJE (główny wątek, THREE)
+    // =================================================================
+    _live: [],          // wpisy kolizji żywych chunków: { group, cols }
+
     init() {
-        this.wallMaterial = new THREE.MeshStandardMaterial({ color: 0xb08968, roughness: 0.85, flatShading: true });
-        this.roofMaterial = new THREE.MeshStandardMaterial({ color: 0x8b3a3a, roughness: 0.75, flatShading: true });
-        // ExtrudeGeometry: grupa 0 = pokrywy (dach/spód), grupa 1 = ściany
-        this.materials = [this.roofMaterial, this.wallMaterial];
+        this.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     },
 
-    // Dodaje budynki chunka do grupy. list = wynik generate()
-    build(list, group) {
-        if (!list) return;
-        for (const b of list) {
-            const mesh = this._makeMesh(b);
-            if (mesh) group.add(mesh);
-        }
+    // Dodaje budynki chunka do grupy. data = wynik generate()
+    build(data, group) {
+        if (!data || !data.p || !data.p.length) return;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(data.p, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(data.n, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(data.c, 3));
+        const mesh = new THREE.Mesh(geo, this.material);
+        mesh.castShadow = false;
+        group.add(mesh);
+        if (data.cols && data.cols.length) { this._live.push({ group, cols: data.cols }); group.userData.buildingCols = data.cols; }
     },
 
-    // Obrys z OSM wyciągnięty w górę
-    _makeMesh(b) {
-        const shapePts = [];
-        for (let i = 0; i < b.pts.length; i += 2) {
-            shapePts.push(new THREE.Vector2(b.pts[i], -b.pts[i + 1]));
+    // Wypycha pozycję (obiekt z x,z) poza ściany budynków. Zwraca true, gdy coś przesunęło.
+    resolveCollision(pos, radius) {
+        const pr = radius == null ? this.config.playerRadius : radius;
+        let moved = false;
+        for (let i = this._live.length - 1; i >= 0; i--) { if (!this._live[i].group.parent) this._live.splice(i, 1); }   // chunk usunięty
+        for (const { cols } of this._live) {
+            for (const c of cols) {
+                const bb = c.bb;
+                if (pos.x < bb[0] - pr || pos.x > bb[2] + pr || pos.z < bb[1] - pr || pos.z > bb[3] + pr) continue;
+                if (this._push(c.pts, pos, pr)) moved = true;
+            }
         }
-        try {
-            const sink = this.config.sink;
-            const geom = new THREE.ExtrudeGeometry(new THREE.Shape(shapePts), { depth: b.h + sink, bevelEnabled: false });
-            geom.rotateX(-Math.PI / 2);                  // wyciągnięcie w górę (+Y)
-            const mesh = new THREE.Mesh(geom, this.materials);
-            mesh.position.set(b.x, b.y - sink, b.z);
-            return mesh;
-        } catch (err) {
-            return null;                                 // zepsuty poligon z OSM - pomijamy
+        return moved;
+    },
+    // Wypycha punkt poza wielokąt (plus promień): najbliższy punkt na obrysie + kierunek na zewnątrz
+    _push(p, pos, pr) {
+        const n = p.length / 2;
+        let bd = 1e18, bx = 0, bz = 0;
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, ax = p[2 * i], az = p[2 * i + 1], dx = p[2 * j] - ax, dz = p[2 * j + 1] - az, l2 = dx * dx + dz * dz;
+            let t = l2 > 0 ? ((pos.x - ax) * dx + (pos.z - az) * dz) / l2 : 0; t = Math.max(0, Math.min(1, t));
+            const qx = ax + dx * t, qz = az + dz * t, d2 = (pos.x - qx) * (pos.x - qx) + (pos.z - qz) * (pos.z - qz);
+            if (d2 < bd) { bd = d2; bx = qx; bz = qz; }
         }
+        let inside = false;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+            const xi = p[2 * i], zi = p[2 * i + 1], xj = p[2 * j], zj = p[2 * j + 1];
+            if ((zi > pos.z) !== (zj > pos.z) && pos.x < (xj - xi) * (pos.z - zi) / (zj - zi) + xi) inside = !inside;
+        }
+        const d = Math.sqrt(bd);
+        if (!inside && d >= pr) return false;
+        let nx, nz;
+        if (d < 1e-5) { nx = 1; nz = 0; }
+        else if (inside) { nx = (bx - pos.x) / d; nz = (bz - pos.z) / d; }      // w środku: na zewnątrz = ku najbliższej ścianie
+        else { nx = (pos.x - bx) / d; nz = (pos.z - bz) / d; }
+        pos.x = bx + nx * pr; pos.z = bz + nz * pr;
+        return true;
     }
 };
+
+// Bufor trójkątów budowany w workerze: tri / quad z kolorem i normalną płaską
+class _Mesh {
+    constructor() { this.p = []; this.n = []; this.c = []; }
+    tri(a, b, c, col, nrm, autoUp) {
+        let nx, ny, nz;
+        if (nrm) { nx = nrm[0]; ny = nrm[1]; nz = nrm[2]; }
+        else { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]; nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; if (autoUp && ny < 0) { nx = -nx; ny = -ny; nz = -nz; } }
+        for (const v of [a, b, c]) { this.p.push(v[0], v[1], v[2]); this.n.push(nx, ny, nz); this.c.push(col[0], col[1], col[2]); }
+    }
+    quad(a, b, c, d, col, nrm) { this.tri(a, b, c, col, nrm); this.tri(a, c, d, col, nrm); }
+    finish(cols) { return { p: new Float32Array(this.p), n: new Float32Array(this.n), c: new Float32Array(this.c), cols }; }
+}
+if (typeof module !== 'undefined') module.exports = Buildings;

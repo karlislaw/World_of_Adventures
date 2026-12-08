@@ -119,7 +119,7 @@ class OsmParser {
                     const levels = parseFloat(tags['building:levels']);
                     h = levels > 0 ? levels * 3 + 1 : 7;
                 }
-                buildings.push({ cx, cz, pts, h: OsmParser.clamp(h, 3, 120), r });
+                buildings.push({ cx, cz, pts, h: OsmParser.clamp(h, 3, 120), r, k: tags.building, rs: tags['roof:shape'], bc: tags['building:colour'] });
 
             } else if (tags.highway) {
                 if (SKIP_HIGHWAY.has(tags.highway) || tags.tunnel === 'yes') continue;

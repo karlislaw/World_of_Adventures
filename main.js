@@ -469,6 +469,7 @@ function animate() {
 
     playerController.update(delta, getTerrainHeight);
     Plants.resolveCollision(playerGroup.position);   // pnie drzew i krzaki są twarde
+    Buildings.resolveCollision(playerGroup.position);   // ściany budynków też
     avatar.update(delta, playerController.state);
     Enemies.update(delta, getTerrainHeight);          // wilki (z serwera) + pasek życia
     Multiplayer.update(delta, getTerrainHeight);     // wysyłanie pozycji + inni gracze
