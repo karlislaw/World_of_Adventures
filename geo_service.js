@@ -253,6 +253,19 @@ class GeoService {
         return elements;
     }
 
+    // Miejscowości (węzły place z nazwą) w kafelku - lekkie zapytanie, cache 30 dni
+    async fetchPlacesForTile(tx, ty, zoom = 11) {
+        const cacheKey = `plc1:${zoom}/${tx}/${ty}`;
+        const cached = await this.cacheGet(cacheKey);
+        if (cached && cached.elements && Date.now() - cached.t < 30 * 24 * 3600 * 1000) return cached.elements;
+        const b = this.tileBounds(tx, ty, zoom);
+        const bbox = `${b.south},${b.west},${b.north},${b.east}`;
+        const query = `[out:json][timeout:60];node["place"~"^(city|town|village|hamlet|suburb)$"]["name"](${bbox});out;`;
+        const elements = await this._overpassQueued(query);
+        this.cachePut(cacheKey, { t: Date.now(), elements });
+        return elements;
+    }
+
     _overpassQueued(query) {
         const run = this._overpassChain.then(() => this._overpassTry(query));
         const pause = () => new Promise(r => setTimeout(r, 600));

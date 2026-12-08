@@ -151,6 +151,20 @@ const MapWin = {
             g.closePath(); g.fill(); g.stroke();
         }
 
+        // miejscowości: nazwa (prawdziwa z OSM), a przy odwiedzonych także herb
+        if (typeof Places !== 'undefined') {
+            g.textAlign = 'center'; g.lineJoin = 'round';
+            for (const p of Places.visible(s)) {
+                const px = X(p.x), pz = Z(p.z); if (px < -80 || pz < -40 || px > W + 80 || pz > H + 40) continue;
+                const k = Places.KIND[p.kind], vis = Places.isVisited(p);
+                let ty = pz;
+                if (vis) { const hs = k.s * 2, im = Places.herb(p); try { g.drawImage(im, px - hs * 0.42, pz - hs * 0.5, hs * 0.84, hs); } catch (e) { } ty = pz + hs * 0.5 + k.s; }
+                g.font = (p.kind === 'city' || p.kind === 'town' ? 'bold ' : '') + k.s + 'px sans-serif';
+                g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(p.name, px, ty);
+                g.fillStyle = vis ? '#fff' : 'rgba(225,225,225,.7)'; g.fillText(p.name, px, ty);
+            }
+        }
+
         // inni gracze i wilki (tylko to, co gra już pokazuje w świecie)
         const dot = (x, z, col, r, label) => {
             const px = X(x), pz = Z(z); if (px < -20 || pz < -20 || px > W + 20 || pz > H + 20) return;

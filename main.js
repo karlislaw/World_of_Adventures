@@ -316,6 +316,7 @@ const waterMaterial = new THREE.ShaderMaterial({
 // Rośliny i budynki: materiały i geometrie tworzą ich własne moduły (plants.js, buildings.js)
 Plants.init();
 Buildings.init();
+Places.init(geoService);
 Stones.init();
 Player.init();
 Auth.init(); Appearance.init();                       // auth.js: zapamiętane logowanie Google (zapis ekwipunku jest per konto)
@@ -471,6 +472,7 @@ function animate() {
     playerController.update(delta, playerHeight);
     Plants.resolveCollision(playerGroup.position);   // pnie drzew i krzaki są twarde
     Buildings.resolveCollision(playerGroup.position, null, true);   // ściany budynków też (gracz może wejść drzwiami)
+    Places.tick(playerGroup.position.x, playerGroup.position.z, delta);   // nazwy i herby miejscowości (lokalnie)
     Buildings.update(delta, playerGroup.position, scene);          // drzwi otwierają się same
     avatar.update(delta, playerController.state);
     Enemies.update(delta, getTerrainHeight);          // wilki (z serwera) + pasek życia
