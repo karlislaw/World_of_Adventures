@@ -285,6 +285,8 @@ const Multiplayer = {
                 const look = Appearance.decode(p.lk);
                 if (!r.look || !Appearance.same(r.look, look)) { r.look = look; Player.applyAppearance(r.avatar, look); }
             }
+            const mt = p.mt ? 1 : 0;
+            if (mt !== (r.mt || 0)) this._setRemoteMount(r, mt);          // gracz wsiadł / zsiadł z wierzchowca
             if (r.hl !== (p.hl || '') || r.hr !== (p.hr || '')) {      // zmiana przedmiotów w dłoniach
                 r.hl = p.hl || ''; r.hr = p.hr || '';
                 if (typeof Inventory !== 'undefined') Inventory._applyHeld(r.avatar, { handL: r.hl || null, handR: r.hr || null });
@@ -306,6 +308,21 @@ const Multiplayer = {
         return r;
     },
 
+    // Zdalny gracz na wierzchowcu: kapibara pod jego awatarem (ta sama poza siedząca co u nas)
+    _setRemoteMount(r, on) {
+        r.mt = on;
+        if (typeof CapyModel === 'undefined' || typeof Mount === 'undefined') return;
+        if (on) {
+            if (!r.rig) { r.rig = CapyModel.create(); r.group.add(r.rig.root); }
+            r.rig.root.visible = true; r.seatY = Mount.sit(r.avatar, r.rig);
+            r.label.position.y = 3.0;
+        } else {
+            if (r.rig) r.rig.root.visible = false;
+            Mount.unsit(r.avatar, null);
+            r.label.position.y = 2.2;
+        }
+    },
+
     _makeLabel(text) {
         const c = document.createElement('canvas'); c.width = 256; c.height = 64;
         const g = c.getContext('2d');
@@ -324,6 +341,7 @@ const Multiplayer = {
         const r = this._remote.get(id);
         if (!r) return;
         this._scene.remove(r.group);
+        if (r.rig) r.rig.dispose();
         if (r.avatar.dispose) r.avatar.dispose();
         if (r.label.material.map) r.label.material.map.dispose();
         r.label.material.dispose();
@@ -345,7 +363,7 @@ const Multiplayer = {
             const ll = this._geo.mToLatLon(pos.x, pos.z);
             const st = (typeof playerController !== 'undefined' && playerController.state) || {};
             this._socket.volatile.emit('state', { lat: ll.lat, lon: ll.lon, rot: this._player.rotation.y, speed: st.speed || 0, rk: (typeof geoService !== 'undefined' && geoService.regionKey) || '',
-                hl: (typeof Inventory !== 'undefined' && Inventory.equip.handL) || '', hr: (typeof Inventory !== 'undefined' && Inventory.equip.handR) || '' });
+                mt: (typeof Mount !== 'undefined' && Mount.active) ? 1 : 0, hl: (typeof Inventory !== 'undefined' && Inventory.equip.handL) || '', hr: (typeof Inventory !== 'undefined' && Inventory.equip.handR) || '' });
         }
 
         // interpolacja innych graczy
@@ -361,7 +379,11 @@ const Multiplayer = {
             g.rotation.y += dr * k;
             const moving = Math.hypot(dx, dz) * c.interp;      // faktyczna prędkość pozorna [m/s]
             const speed = Math.min(c.maxSpeed, Math.max(r.speed, moving > 0.3 ? moving : 0));
-            r.avatar.update(delta, { speed, maxSpeed: c.maxSpeed, slope: 0, grounded: true, groundHeight: getHeight || null });
+            if (r.mt && r.rig) {                                 // jedzie: kapibara biegnie, jeździec siedzi
+                r.rig.update(delta, Math.max(r.speed, moving > 0.3 ? moving : 0));
+                r.avatar.root.position.y = r.seatY + (r.rig.body.position.y - CapyModel.BODY_Y);
+                r.avatar.update(delta, { speed: 0, maxSpeed: c.maxSpeed, slope: 0, grounded: true, groundHeight: null, mounted: true });
+            } else r.avatar.update(delta, { speed, maxSpeed: c.maxSpeed, slope: 0, grounded: true, groundHeight: getHeight || null });
             if (r.atk >= 0 && typeof Gather !== 'undefined') {      // zamach innego gracza
                 r.atk += delta;
                 if (r.atk >= Gather.total) r.atk = -1; else Gather._applyPose(r.avatar, r.atk);

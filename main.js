@@ -266,6 +266,7 @@ function initGame() {
 
     cameraController = new OrbitCameraController(camera, playerGroup.position, renderer.domElement, getTerrainHeight);
     playerController = new PlayerController(playerGroup, cameraController, renderer.domElement);
+    Mount.init(avatar, playerGroup, playerController, cameraController);   // wierzchowiec: przycisk, siodło, jazda (mount.js)
 
     animate();
 }
@@ -470,11 +471,11 @@ function animate() {
     waterMaterial.uniforms.uTime.value = clock.elapsedTime;
 
     playerController.update(delta, playerHeight);
-    Plants.resolveCollision(playerGroup.position);   // pnie drzew i krzaki są twarde
-    Buildings.resolveCollision(playerGroup.position, null, true);   // ściany budynków też (gracz może wejść drzwiami)
+    Plants.resolveCollision(playerGroup.position, Mount.active ? 0.8 : null);   // pnie drzew i krzaki są twarde (wierzchowiec jest szerszy)
+    Buildings.resolveCollision(playerGroup.position, Mount.active ? 0.9 : null, !Mount.active);   // ściany budynków też (gracz może wejść drzwiami)
     Places.tick(playerGroup.position.x, playerGroup.position.z, delta);   // nazwy i herby miejscowości (lokalnie)
     Buildings.update(delta, playerGroup.position, scene);          // drzwi otwierają się same
-    avatar.update(delta, playerController.state);
+    avatar.update(delta, Mount.update(delta, playerController.state));   // na wierzchowcu: poza siedząca, bez IK stóp
     Enemies.update(delta, getTerrainHeight);          // wilki (z serwera) + pasek życia
     Multiplayer.update(delta, getTerrainHeight);     // wysyłanie pozycji + inni gracze
     Gather.update(delta);                            // zamach kamieniem nakładany na pozę postaci
@@ -524,7 +525,7 @@ window.addEventListener('resize', () => {
 // --- Uruchomienie ---
 // Menu (nakładka z przyciskami) i świat startują od razu: świat ładuje się w tle za menu,
 // a przycisk START odblokowuje się, gdy kafelek startowy jest gotowy.
-Menu.onOpen = () => { playerGroup.visible = false; };      // powrót do menu z gry: widać znów tylko krążący świat
+Menu.onOpen = () => { Mount.dismount(); playerGroup.visible = false; };      // powrót do menu z gry: widać znów tylko krążący świat
 Menu.init(() => {
     playerGroup.visible = true;       // koniec menu: postać z gry wraca na scenę, kamera przechodzi pod kontrolę gracza
     Hud.refreshPortrait();            // karta gracza: głowa z aktualnego wyglądu

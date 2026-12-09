@@ -90,6 +90,6 @@ class OrbitCameraController {
         }
 
         this.camera.position.set(x, y, z);
-        this.camera.lookAt(this.target.x, this.target.y + 1.0, this.target.z);
+        this.camera.lookAt(this.target.x, this.target.y + (this.lookHeight || 1.0), this.target.z);   // lookHeight: wyżej na wierzchowcu (mount.js)
     }
 }

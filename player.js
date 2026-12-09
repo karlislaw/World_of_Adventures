@@ -101,6 +101,9 @@ const Player = {
         slopeLean: 0.5,              // [rad na 1.0 nachylenia] dodatkowe pochylenie na zboczu
         slopeLeanMax: 0.35,          // [rad] limit tego pochylenia
 
+        // Jazda konna: pozy [rad] (patrz animations.ride)
+        ride: { thigh: 0.8, splay: 0.22, knee: 0.55, foot: 0.1, arm: 0.35, forearm: 0.55, lean: 0.25 },
+
         idle: {
             breathHz: 0.25,          // oddechów na sekundę
             breath: 0.02,            // [rad] amplituda oddechu (tułów)
@@ -221,6 +224,23 @@ const Player = {
             pose.dy = breath * 0.003;
         },
 
+        // Jazda konna (state.mounted): udo do przodu i na boki, łydki zwisają, tułów lekko pochylony, ręce na lejcach.
+        // Wartości w config.ride; samo posadzenie na siodle robi mount.js (pozycja korzenia postaci).
+        ride(pose, c) {
+            const R = Player.config.ride, sway = Math.sin(c.time * 0.8) * 0.01;
+            for (const [side, k] of [['L', 1], ['R', -1]]) {
+                pose.set('legUpper' + side, -R.thigh, 0, k * R.splay);
+                pose.set('legLower' + side, R.knee, 0, 0);
+                pose.set('foot' + side, R.foot, 0, 0);
+                pose.set('armUpper' + side, -R.arm, 0, k * 0.1);
+                pose.set('armLower' + side, -R.forearm, 0, 0);
+            }
+            pose.set('hips', 0, 0, 0);
+            pose.set('torso', R.lean + sway, 0, 0);
+            pose.set('head', -R.lean * 0.6 + Math.sin(c.time * 0.37) * 0.03, Math.sin(c.time * 0.5) * 0.08, 0);
+            pose.dy = 0;
+        },
+
         walk(pose, c) {
             const g = c.g;
             const ph = c.phase;
@@ -255,8 +275,9 @@ const Player = {
     // Które animacje mają być włączone teraz i z jaką wagą (suma powinna dawać 1).
     // Tu dopisujesz warunki dla nowych animacji, np. skok gdy !state.grounded.
     chooseWeights(state, t) {
+        if (state.mounted) return { idle: 0, walk: 0, ride: 1 };
         const walk = state.speed > 0.1 ? Math.min(1, t / this.config.walkThreshold) : 0;
-        return { idle: 1 - walk, walk: walk };
+        return { idle: 1 - walk, walk: walk, ride: 0 };
     },
 
     // =================================================================

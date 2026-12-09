@@ -71,6 +71,7 @@ const Gather = {
     // Rozpoczyna zamach (przycisk). Zwraca true, gdy animacja ruszyła.
     attack() {
         if (this.attacking || !this._avatar || !this._player) return false;
+        if (typeof Mount !== 'undefined' && Mount.active) { if (typeof Inventory !== 'undefined') Inventory.toast('Zsiądź z wierzchowca, aby walczyć'); return false; }
         if (Inventory.isOpen || (typeof Crafting !== 'undefined' && Crafting.isOpen)) return false;
         const weapon = typeof Inventory !== 'undefined' ? Inventory.getWeapon() : null;
         if (!weapon) { Inventory.toast('Weź kamień do prawej ręki (plecak)'); return false; }

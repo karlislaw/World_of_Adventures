@@ -42,6 +42,7 @@ const Inventory = {
     //          [ głowa ] [peleryna]
     //  [P.ręka][  tors ] [L.ręka]
     //          [ nogi  ]
+    //          [wierzch.]
     // Prawa ręka postaci jest po lewej stronie krzyża, bo postać stoi przodem do gracza.
     slots: [
         { id: 'head',  label: 'Głowa',      col: 2, row: 1 },
@@ -49,7 +50,8 @@ const Inventory = {
         { id: 'handR', label: 'Prawa ręka', col: 1, row: 2 },
         { id: 'torso', label: 'Tors',       col: 2, row: 2 },
         { id: 'handL', label: 'Lewa ręka',  col: 3, row: 2 },
-        { id: 'legs',  label: 'Nogi',       col: 2, row: 3 }
+        { id: 'legs',  label: 'Nogi',       col: 2, row: 3 },
+        { id: 'mount', label: 'Wierzchowiec', col: 2, row: 4 }      // pod nogami; przycisk z głową konia (mount.js) sadza postać na wierzchowcu
     ],
 
     // =================================================================
@@ -97,6 +99,13 @@ const Inventory = {
             slots: [],
             stack: 20,
             icon: '<svg viewBox="0 0 40 40"><path d="M8 10 C14 6 26 6 32 10 C36 16 35 24 31 30 C28 35 24 33 20 36 C16 33 12 35 9 30 C5 24 4 16 8 10 Z" fill="#7b7468" stroke="#3a352d" stroke-width="2" stroke-linejoin="round"/><path d="M12 14 C17 11 23 11 28 14 C30 19 29 24 26 28 C23 30 17 30 14 28 C11 24 10 19 12 14 Z" fill="#9a9284"/><path d="M15 18 L18 22 M22 17 L25 21 M18 25 L22 27" stroke="#5f594e" stroke-width="2" stroke-linecap="round"/></svg>'
+        },
+        capybara: {
+            name: 'Kapibara',
+            desc: 'Spokojna, wytrzymała kapibara z siodłem. Włóż ją do okienka "Wierzchowiec" pod nogami i stuknij przycisk z głową konia, żeby wsiąść. Jazda jest szybsza niż chód, ale na wierzchowcu nie wejdziesz do budynku ani nie będziesz walczyć.',
+            slots: ['mount'],
+            stack: 1,
+            icon: '<svg viewBox="0 0 40 40"><ellipse cx="20" cy="26" rx="14" ry="8.5" fill="#9a6b3e" stroke="#3b2814" stroke-width="2"/><path d="M26 22 C26 14 31 12 35 15 C37 17 37 21 35 23 L28 25 Z" fill="#a87a4a" stroke="#3b2814" stroke-width="2" stroke-linejoin="round"/><circle cx="32" cy="17.5" r="1.3" fill="#140c07"/><path d="M27 14 L29 11 L31 14" fill="#8a5d33" stroke="#3b2814" stroke-width="1.5" stroke-linejoin="round"/><path d="M11 21 C15 17 22 17 25 21 L24 24 L12 24 Z" fill="#7a1f26" stroke="#d9b25b" stroke-width="1.5" stroke-linejoin="round"/><rect x="14" y="31" width="3.4" height="6" rx="1.5" fill="#6d4a2a" stroke="#3b2814" stroke-width="1.5"/><rect x="26" y="31" width="3.4" height="6" rx="1.5" fill="#6d4a2a" stroke="#3b2814" stroke-width="1.5"/></svg>'
         },
         spear: {
             name: 'Włócznia',
@@ -597,10 +606,10 @@ const Inventory = {
             @media (min-width: 700px) and (min-aspect-ratio: 1/1) {
                 .inv-body { flex-direction: row; align-items: flex-start; justify-content: center; }
             }
-            .inv-figure { display: flex; align-items: stretch; width: min(100%, 340px); height: min(38vh, 300px); flex: none; }
+            .inv-figure { display: flex; align-items: stretch; width: min(100%, 340px); height: min(46vh, 350px); flex: none; }
             .inv-view { position: relative; flex: 1 1 auto; min-width: 0; touch-action: pan-y; cursor: grab; }
             .inv-hint { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-size: 10px; color: #7d8c9a; pointer-events: none; }
-            .inv-cross { flex: none; display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px);
+            .inv-cross { flex: none; display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(4, 56px);
                 gap: 20px 10px; align-content: space-between; padding: 2px 0 20px; }
             .inv-slot { position: relative; width: 56px; height: 56px; box-sizing: border-box; border: 2px solid #6d7b88; border-radius: 9px;
                 background: rgba(255,255,255,.07); display: flex; align-items: center; justify-content: center; touch-action: manipulation; cursor: pointer; }
