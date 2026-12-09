@@ -20,7 +20,7 @@ let heightField = null;
 let worker = null;
 let spawn = { x: 0, z: 0, info: null };      // pozycja startowa gracza we współrzędnych świata + opis źródła pozycji
 const getTerrainHeight = (gx, gz) => heightField.sample(gx, gz);
-const playerHeight = (gx, gz) => { const f = Buildings.floorAt(); return f != null ? f : heightField.sample(gx, gz); };   // w budynku: podłoga
+const playerHeight = (gx, gz) => { const t = heightField.sample(gx, gz), f = Buildings.heightAt(gx, gz, t); return f != null ? f : t; };   // w budynku: podłoga, na stopniu przed drzwiami: stopień
 
 // Punkt zerowy świata = środek regionu (siatka ok. 22 x 22 km), w którym jest gracz - patrz geoService.regionOrigin.
 // Dzięki temu wszyscy gracze z tej okolicy dostają ten sam las, te same kamienie i te same chunki,
@@ -244,6 +244,7 @@ function initGame() {
 
     camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
     renderer = new THREE.WebGLRenderer({ antialias: ANTIALIAS, powerPreference: "high-performance" });
+    renderer.localClippingEnabled = true;     // przezroczyste wnętrza budynków (buildings.js, płaszczyzna cięcia)
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(PIXEL_RATIO);
     container.appendChild(renderer.domElement);

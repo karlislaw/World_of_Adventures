@@ -24,7 +24,7 @@ const Buildings = {
         foundation: 0.9, wallT: 0.35,      // [m] wysokość kamiennego cokołu
         floorH: 3.2,          // [m] wysokość kondygnacji (okna co kondygnację)
         eaves: 0.45,          // [m] okap dachu
-        playerRadius: 0.4     // [m] promień gracza przy kolizji ze ścianami
+        playerRadius: 0.4, cutHeight: 1.2     // [m] promień gracza przy kolizji ze ścianami
     },
 
     // Style: ściany (paleta), dach (paleta), belki, cokół, pochylenie dachu, czy ma okna / belkowanie
@@ -157,8 +157,8 @@ const Buildings = {
             for (const h of holes) {
                 this._reveal(g, ox0, oz0, e, h, T, h.door ? doorCol : glass, beamCol, wallCol, stoneCol, !h.door);
                 if (h.door) {
-                    door = { x: b.cx + e.x0 + e.ux * dc, z: b.cz + e.z0 + e.uz * dc, nx: e.nx, nz: e.nz, ux: e.ux, uz: e.uz, hw: 0.55, y: groundY + 0.1, fy: groundY + 0.06 };
-                    this._step(g, ox0, oz0, e, dc, stoneCol, yB, groundY + 0.25);
+                    door = { x: b.cx + e.x0 + e.ux * dc, z: b.cz + e.z0 + e.uz * dc, nx: e.nx, nz: e.nz, ux: e.ux, uz: e.uz, hw: 0.55, y: groundY + 0.1, fy: groundY + 0.105, st: { top: groundY + 0.1, hw: 0.8, depth: 0.55 } };   // st: stopień przed drzwiami (na nim można stanąć)
+                    this._step(g, ox0, oz0, e, dc, stoneCol, yB, groundY + 0.1);   // równo z progiem drzwi
                 }
             }
         });
@@ -204,7 +204,12 @@ const Buildings = {
     // Cokół wystaje o 8 cm: pionowy pas + górna półka (pomija otwór drzwi)
     _plinth(g, ox0, oz0, e, yF, col, holes) {
         const o = 0.08, P = (s, y, off) => [ox0 + e.x0 + e.ux * s + e.nx * off, y, oz0 + e.z0 + e.uz * s + e.nz * off];
-        g.quad(P(0, yF + 0.02, o), P(e.L, yF + 0.02, o), P(e.L, yF + 0.02, 0), P(0, yF + 0.02, 0), col, [0, 1, 0]);
+        // półka nie może przecinać drzwi: dzielimy ją na kawałki poza otworami sięgającymi poniżej półki
+        const cuts = holes.filter(h => h.ya < yF + 0.05).sort((p, q) => p.a - q.a);
+        let x = 0;
+        const seg = (a, b) => { if (b - a > 0.02) g.quad(P(a, yF + 0.02, o), P(b, yF + 0.02, o), P(b, yF + 0.02, 0), P(a, yF + 0.02, 0), col, [0, 1, 0]); };
+        for (const h of cuts) { seg(x, h.a); x = Math.max(x, h.b); }
+        seg(x, e.L);
     },
     // Wnęka otworu: boki, nadproże, parapet (grubość muru T) + szyba/skrzydło cofnięte w głąb + ramka z przodu
     _reveal(g, ox0, oz0, e, h, T, fill, frame, wallCol, stoneCol, window_) {
@@ -393,12 +398,16 @@ const Buildings = {
     // =================================================================
     _live: [],          // żywe chunki: { group, cols, mesh }
     _in: null,          // wpis kolizji budynku, w którym stoi gracz
-    _leaves: [], _pool: [], _t: 0, _scene: null,
+    _leaves: [], _pool: [], _t: 0, _scene: null, _cut: null,
 
     init() {
-        this.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-        this.materialIn = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.BackSide });   // w środku: ściany i dach od zewnątrz znikają
-        this.leafMat = new THREE.MeshLambertMaterial({ color: 0x4a3020 });
+        // Płaszczyzna cięcia (świat): gdy gracz jest w budynku, wszystko co budynkowe (ściany, dachy, parapety, inne budynki, drzwi)
+        // powyżej config.cutHeight nad podłogą znika - kamera widzi postać. Poza budynkiem płaszczyzna jest wysoko (nic nie ucina).
+        this.cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e4);
+        const clip = [this.cutPlane];
+        this.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: clip });
+        this.materialIn = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.BackSide, clippingPlanes: clip });   // w środku: ściany zwrócone do kamery znikają
+        this.leafMat = new THREE.MeshLambertMaterial({ color: 0x4a3020, clippingPlanes: clip });
         this.leafGeo = new THREE.BoxGeometry(1.1, 2.1, 0.07); this.leafGeo.translate(0.55, 1.05, 0);   // zawias w punkcie 0
     },
 
@@ -448,6 +457,17 @@ const Buildings = {
     },
     // Wysokość podłogi, gdy gracz jest w budynku (inaczej null = teren)
     floorAt() { return this._in && this._in.door ? this._in.door.fy : null; },
+    // Wysokość pod stopami (terrainY = wysokość terenu): podłoga w budynku, wierzch stopnia przed drzwiami, inaczej null (= teren)
+    heightAt(x, z, terrainY) {
+        if (this._in && this._in.door) return this._in.door.fy;
+        for (const ent of this._live) for (const c of ent.cols) {
+            const D = c.door; if (!D) continue;
+            const bb = c.bb; if (x < bb[0] - 1.5 || x > bb[2] + 1.5 || z < bb[1] - 1.5 || z > bb[3] + 1.5) continue;
+            const rx = x - D.x, rz = z - D.z, s = rx * D.ux + rz * D.uz, d = rx * D.nx + rz * D.nz;
+            if (Math.abs(s) < D.st.hw && d > -0.05 && d < D.st.depth + 0.05) return Math.max(terrainY == null ? -1e9 : terrainY, D.st.top);
+        }
+        return null;
+    },
     // Trzyma punkt wewnątrz wielokąta (margines pr)
     _pushIn(p, pos, pr) {
         const n = p.length / 2;
@@ -476,6 +496,11 @@ const Buildings = {
         if (!pos || !this.leafGeo) return;
         this._scene = this._scene || scene;
         if (!this._scene) return;
+        // przezroczystość wnętrza: płaszczyzna cięcia opada do (podłoga + wzrost 2/3 gracza), po wyjściu wraca wysoko
+        const tgt = this._in && this._in.door ? this._in.door.fy + this.config.cutHeight : pos.y + 60;
+        if (this._cut == null) this._cut = tgt;
+        this._cut += Math.max(-60 * delta, Math.min(60 * delta, tgt - this._cut));
+        this.cutPlane.constant = (!this._in && this._cut > pos.y + 30) ? 1e4 : this._cut;
         this._t -= delta;
         if (this._t <= 0) {
             this._t = 0.3;
