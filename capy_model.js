@@ -10,7 +10,8 @@
 const CapyModel = {
     config: {
         scale: 1.0,
-        seat: { y: 1.03, z: -0.06 },            // gdzie siedzą biodra jeźdźca [m, przed skalą]
+        seat: { y: 1.03, z: -0.06 },
+        riderBob: 0.2,                          // ile podskoku grzbietu przenosi się na jeźdźca (0 = stoi nieruchomo, 1 = cały)            // gdzie siedzą biodra jeźdźca [m, przed skalą]
         strideLen: 1.6,                         // [m] droga na jeden cykl nóg (częstość kroków = prędkość / strideLen)
         runSpeed: 5.5, sprintSpeed: 8.0         // [m/s] od tej prędkości animacja przechodzi w bieg / sprint
     },
@@ -191,7 +192,7 @@ class CapyRig {
             l.up.rotation.x = -Math.sin(ph) * amp * (i < 2 ? 1 : 0.9);
             l.lo.rotation.x = Math.max(0, Math.cos(ph)) * fold;
         });
-        body.position.y = CapyModel.BODY_Y + (0.02 * wa + 0.05 * wr) * Math.sin(2 * phi);
+        body.position.y = CapyModel.BODY_Y + (0.02 * wa + 0.035 * wr) * Math.sin(2 * phi);
         body.rotation.x = Math.sin(phi - 0.6) * 0.10 * wr + Math.sin(2 * phi) * 0.015 * wa;
         body.rotation.z = Math.sin(t * 0.37) * 0.008 * (1 - mv) + Math.sin(phi * 0.5) * 0.05 * wr;
         // głowa i szyja (węszenie w spoczynku)

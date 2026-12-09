@@ -101,7 +101,7 @@ const Mount = {
         if (!this.hasMount()) { this.dismount(); return ctrlState; }               // przedmiot zdjęty z okienka
         const sp = ctrlState.speed || 0;
         this._rig.update(delta, sp);
-        this._av.root.position.y = this._seatRootY + (this._rig.body.position.y - CapyModel.BODY_Y);   // siodło buja się razem z grzbietem
+        this._av.root.position.y = this._seatRootY + (this._rig.body.position.y - CapyModel.BODY_Y) * CapyModel.config.riderBob;   // jeździec tylko lekko się buja (mniej niż grzbiet)
         this._st.speed = 0; this._st.maxSpeed = this.config.speed;
         if (this._cam) { this._look = Math.min(this.config.cameraLook, this._look + delta * 2); this._cam.lookHeight = this._look; }
         this._tick(delta);

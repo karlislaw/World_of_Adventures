@@ -381,7 +381,7 @@ const Multiplayer = {
             const speed = Math.min(c.maxSpeed, Math.max(r.speed, moving > 0.3 ? moving : 0));
             if (r.mt && r.rig) {                                 // jedzie: kapibara biegnie, jeździec siedzi
                 r.rig.update(delta, Math.max(r.speed, moving > 0.3 ? moving : 0));
-                r.avatar.root.position.y = r.seatY + (r.rig.body.position.y - CapyModel.BODY_Y);
+                r.avatar.root.position.y = r.seatY + (r.rig.body.position.y - CapyModel.BODY_Y) * CapyModel.config.riderBob;
                 r.avatar.update(delta, { speed: 0, maxSpeed: c.maxSpeed, slope: 0, grounded: true, groundHeight: null, mounted: true });
             } else r.avatar.update(delta, { speed, maxSpeed: c.maxSpeed, slope: 0, grounded: true, groundHeight: getHeight || null });
             if (r.atk >= 0 && typeof Gather !== 'undefined') {      // zamach innego gracza
