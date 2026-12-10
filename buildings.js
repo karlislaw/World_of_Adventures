@@ -56,8 +56,15 @@ const Buildings = {
                 if (hh < minH) minH = hh;
             }
             if (!isFinite(minH)) minH = ctx.heightAt(b.cx, b.cz);
+            // poziom podłogi = wysokość terenu we wnętrzu (siatka co ~2 m), żeby teren nie wystawał przez podłogę; do +1,5 m nad najniższym narożnikiem
+            let hi = minH, bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
+            for (let i = 0; i < p.length; i += 2) { bx0 = Math.min(bx0, p[i]); bx1 = Math.max(bx1, p[i]); bz0 = Math.min(bz0, p[i + 1]); bz1 = Math.max(bz1, p[i + 1]); }
+            const inPoly = (x, z) => { let ins = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { if ((p[i + 1] > z) !== (p[j + 1] > z) && x < (p[j] - p[i]) * (z - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) ins = !ins; } return ins; };
+            const stp = Math.max(1.5, Math.max(bx1 - bx0, bz1 - bz0) / 12);
+            for (let x = bx0 + stp / 2; x < bx1; x += stp) for (let z = bz0 + stp / 2; z < bz1; z += stp) { if (!inPoly(x, z)) continue; const hh = ctx.heightAt(b.cx + x, b.cz + z); if (isFinite(hh) && hh > hi) hi = hh; }
+            const gy = Math.min(hi, minH + 1.5);
             try {
-                const info = this._building(g, b, minH - this.config.sink, minH, ctx.ox, ctx.oz);
+                const info = this._building(g, b, minH - this.config.sink, gy, ctx.ox, ctx.oz);
                 if (info) cols.push(info);
             } catch (err) { /* zepsuty obrys z OSM - pomijamy ten budynek */ }
         }
