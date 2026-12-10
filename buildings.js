@@ -172,6 +172,10 @@ const Buildings = {
             }
         }
 
+        // ---- piętro + schody (gdy budynek ma 2+ kondygnacje i prosty, dość duży obrys) ----
+        let stairs = null;
+        if (door && floors >= 2) stairs = this._upper(g, { pts, n, area, ox0, oz0, door, bcx: b.cx, bcz: b.cz, topY, seed });
+
         // ---- dach ----
         const roofPts = pts.slice();
         this._roof(g, { pts: roofPts, n, area, ox0, oz0, topY, kind, S, wallCol, roofCol, roofHex, beamCol, stoneCol, seed, seed2, rs: b.rs, wallH: topY - groundY });
@@ -180,7 +184,96 @@ const Buildings = {
         let minx = 1e9, minz = 1e9, maxx = -1e9, maxz = -1e9;
         const wp = [];
         for (let i = 0; i < n; i++) { const x = b.cx + pts[2 * i], z = b.cz + pts[2 * i + 1]; wp.push(x, z); minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
-        return { pts: wp, bb: [minx, minz, maxx, maxz], door };
+        return { pts: wp, bb: [minx, minz, maxx, maxz], door, stairs };
+    },
+
+    // Piętro: strop z otworem na schody + prosty bieg schodów wzdłuż dłuższej osi. Zwraca opis do kolizji albo null.
+    _upper(g, r) {
+        const { pts, n, area, ox0, oz0, door } = r, C = this.config;
+        // wypukły obrys?
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, k = (i + 2) % n;
+            if ((pts[2 * j] - pts[2 * i]) * (pts[2 * k + 1] - pts[2 * j + 1]) - (pts[2 * j + 1] - pts[2 * i + 1]) * (pts[2 * k] - pts[2 * j]) < -1e-6) return null;
+        }
+        // oś: najdłuższa krawędź
+        let L = 0, ax = 1, az = 0;
+        for (let i = 0; i < n; i++) { const j = (i + 1) % n, dx = pts[2 * j] - pts[2 * i], dz = pts[2 * j + 1] - pts[2 * i + 1], l = Math.hypot(dx, dz); if (l > L) { L = l; ax = dx / l; az = dz / l; } }
+        const px = -az, pz = ax;
+        let t0 = 1e9, t1 = -1e9, u0 = 1e9, u1 = -1e9;
+        for (let i = 0; i < n; i++) { const t = pts[2 * i] * ax + pts[2 * i + 1] * az, u = pts[2 * i] * px + pts[2 * i + 1] * pz; t0 = Math.min(t0, t); t1 = Math.max(t1, t); u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
+        if (area / ((t1 - t0) * (u1 - u0)) < 0.8) return null;       // zbyt nieregularny
+        const fy = door.fy, rise = 3.0, riser = 0.2, tread = 0.27, steps = Math.round(rise / riser), run = steps * tread, w = 1.1, y1 = fy + rise;
+        if (r.topY - y1 < 2.4 || t1 - t0 < run + 2.6 || u1 - u0 < 3.4) return null;
+        const M = C.wallT + 0.05;
+        // odległość punktu do obrysu i test wnętrza (obrys wypukły CCW)
+        const inside = (x, z, m) => { for (let i = 0; i < n; i++) { const j = (i + 1) % n, ex = pts[2 * j] - pts[2 * i], ez = pts[2 * j + 1] - pts[2 * i + 1], l = Math.hypot(ex, ez) || 1; if ((ex * (z - pts[2 * i + 1]) - ez * (x - pts[2 * i])) / l < m) return false; } return true; };
+        const dpx = door.x - r.bcx - door.nx * 1.3, dpz = door.z - r.bcz - door.nz * 1.3;     // punkt tuż za drzwiami
+        let best = null;
+        for (const dir of [1, -1]) for (const sd of [1, -1]) {
+            // dir: kierunek wspinaczki wzdłuż osi; szczyt schodów 1,4 m od ściany końcowej (miejsce na podest)
+            const topT = dir > 0 ? t1 - 1.4 : t0 + 1.4, botT = topT - dir * run, uc = sd > 0 ? u1 - M - w / 2 : u0 + M + w / 2;
+            const bx = ax * botT + px * uc, bz = az * botT + pz * uc;
+            const fa = [ax * dir, az * dir];                                    // kierunek biegu
+            const pt = (tt, uu) => [bx + fa[0] * tt + px * uu, bz + fa[1] * tt + pz * uu];
+            let ok = true;
+            for (const [tt, uu] of [[0, -w / 2], [0, w / 2], [run, -w / 2], [run, w / 2]]) { const q = pt(tt, uu); if (!inside(q[0], q[1], M - 0.03)) ok = false; }
+            for (const [tt, uu] of [[-0.9, 0], [run + 0.8, 0]]) { const q = pt(tt, uu); if (!inside(q[0], q[1], 0.45)) ok = false; }
+            if (!ok) continue;
+            // punkt za drzwiami musi być wolny od schodów (z zapasem)
+            const dd = (() => { const tt = (dpx - bx) * fa[0] + (dpz - bz) * fa[1], uu = (dpx - bx) * px + (dpz - bz) * pz; const ex = Math.max(-tt, 0, tt - run), eu = Math.max(Math.abs(uu) - w / 2, 0); return Math.hypot(ex, eu); })();
+            if (dd < 1.1) continue;
+            if (!best || dd > best.dd) best = { dd, bx, bz, fa };
+        }
+        if (!best) return null;
+        const { bx, bz, fa } = best, qx = -fa[1], qz = fa[0];                  // qx,qz: prostopadła do biegu
+        // schody w lokalnych współrzędnych budynku -> bufor (przesunięcie o ox0,oz0)
+        const V = (tt, uu, y) => [ox0 + bx + fa[0] * tt + qx * uu, y, oz0 + bz + fa[1] * tt + qz * uu];
+        const wood = this._rgb(0x7a5a3a, 0.95 + r.seed * 0.1), dark = this._rgb(0x5a4128), floorC = this._rgb(0x6a4d34, 0.9 + r.seed * 0.2);
+        const hw = w / 2;
+        for (let k = 0; k < steps; k++) {
+            const ta = k * tread, tb = ta + tread, ya = fy + riser * k, yb = fy + riser * (k + 1);
+            g.quad2(V(ta, -hw, yb), V(tb, -hw, yb), V(tb, hw, yb), V(ta, hw, yb), wood, [0, 1, 0]);          // stopień (góra)
+            g.quad2(V(ta, -hw, ya), V(ta, hw, ya), V(ta, hw, yb), V(ta, -hw, yb), dark, [-fa[0], 0, -fa[1]]);  // podstopień
+            g.quad2(V(ta, -hw, fy), V(tb, -hw, fy), V(tb, -hw, yb), V(ta, -hw, yb), dark, [-qx, 0, -qz]);      // bok
+            g.quad2(V(ta, hw, fy), V(tb, hw, fy), V(tb, hw, yb), V(ta, hw, yb), dark, [qx, 0, qz]);
+        }
+        g.quad2(V(run, -hw, fy), V(run, hw, fy), V(run, hw, y1), V(run, -hw, y1), dark, [fa[0], 0, fa[1]]);     // tył ostatniego stopnia
+        // strop: obrys przycięty prostokątem otworu (4 wypukłe kawałki)
+        const poly = []; for (let i = 0; i < n; i++) poly.push([pts[2 * i], pts[2 * i + 1]]);
+        const sx = bx, sz = bz;
+        const hp = (nx, nz, c) => ({ nx, nz, c: c + 0 });               // zostaje n·p >= c
+        const dotS = (nx, nz) => nx * sx + nz * sz;
+        const A = [hp(-fa[0], -fa[1], -dotS(fa[0], fa[1]))];                                 // t <= 0
+        const B = [hp(fa[0], fa[1], dotS(fa[0], fa[1]) + run)];                              // t >= run
+        const mid = [hp(fa[0], fa[1], dotS(fa[0], fa[1])), hp(-fa[0], -fa[1], -(dotS(fa[0], fa[1]) + run))];
+        const Cc = mid.concat([hp(-qx, -qz, -(dotS(qx, qz) - hw))]);                         // 0<=t<=run, u <= -hw
+        const D = mid.concat([hp(qx, qz, dotS(qx, qz) + hw)]);                               // u >= hw
+        for (const planes of [A, B, Cc, D]) {
+            let q = poly;
+            for (const h of planes) q = this._clip(q, h);
+            for (let i = 1; i + 1 < q.length; i++) {
+                const a = q[0], b2 = q[i], c2 = q[i + 1];
+                g.tri([ox0 + a[0], y1, oz0 + a[1]], [ox0 + b2[0], y1, oz0 + b2[1]], [ox0 + c2[0], y1, oz0 + c2[1]], floorC, [0, -1, 0]);      // góra (jak podłoga: odwracana)
+                g.tri([ox0 + a[0], y1, oz0 + a[1]], [ox0 + b2[0], y1, oz0 + b2[1]], [ox0 + c2[0], y1, oz0 + c2[1]], floorC, [0, 1, 0]);       // spód
+            }
+        }
+        // krawędzie otworu (grubość stropu)
+        const th = 0.2;
+        g.quad2(V(0, -hw, y1 - th), V(run, -hw, y1 - th), V(run, -hw, y1), V(0, -hw, y1), dark, [-qx, 0, -qz]);
+        g.quad2(V(0, hw, y1 - th), V(run, hw, y1 - th), V(run, hw, y1), V(0, hw, y1), dark, [qx, 0, qz]);
+        g.quad2(V(0, -hw, y1 - th), V(0, hw, y1 - th), V(0, hw, y1), V(0, -hw, y1), dark, [-fa[0], 0, -fa[1]]);
+        // opis do kolizji (współrzędne świata: bottom centre, kierunek biegu, prostopadła)
+        return { x: r.bcx + bx, z: r.bcz + bz, ax: fa[0], az: fa[1], px: qx, pz: qz, run, w, rise, y1 };
+    },
+    // obcina wypukły wielokąt [[x,z],...] do półpłaszczyzny n·p >= c
+    _clip(poly, h) {
+        const out = [], m = poly.length;
+        for (let i = 0; i < m; i++) {
+            const a = poly[i], b = poly[(i + 1) % m], da = h.nx * a[0] + h.nz * a[1] - h.c, db = h.nx * b[0] + h.nz * b[1] - h.c;
+            if (da >= 0) out.push(a);
+            if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+        }
+        return out;
     },
 
     // Pas ściany z dziurami: kawałki poza otworami + nad/pod otworami
@@ -453,8 +546,11 @@ const Buildings = {
                 const rx = pos.x - D.x, rz = pos.z - D.z, s = rx * D.ux + rz * D.uz, d = rx * D.nx + rz * D.nz;   // s: wzdłuż ściany, d: na zewnątrz
                 const inGap = Math.abs(s) < D.hw;
                 if (c.in) {
-                    if (inGap && d > -pr - 0.05) { if (d > 0.35) this._setIn(ent, c, false); }       // w progu / wychodzi
-                    else if (this._pushIn(c.pts, pos, pr)) moved = true;
+                    if (c.lvl !== 1 && inGap && d > -pr - 0.05) { if (d > 0.35) this._setIn(ent, c, false); }       // w progu / wychodzi (z piętra nie ma wyjścia)
+                    else {
+                        if (this._pushIn(c.pts, pos, pr)) moved = true;
+                        if (c.stairs && this._stairs(c, pos, pr)) moved = true;
+                    }
                 } else if (inGap && d < pr && d > -0.25) {
                     // w drzwiach - przechodzi swobodnie
                 } else if (inGap && d <= -0.25 && d > -3) { this._setIn(ent, c, true); }
@@ -463,17 +559,48 @@ const Buildings = {
         }
         return moved;
     },
+    // Schody i otwór w stropie: wejście na bieg tylko od dołu (lvl 0) lub od góry (lvl 1), poza tym przeszkoda
+    _stairs(c, pos, pr) {
+        const S = c.stairs, dx = pos.x - S.x, dz = pos.z - S.z, t = dx * S.ax + dz * S.az, u = dx * S.px + dz * S.pz, hw = S.w / 2;
+        if (c.onSt) {
+            if (t < 0) { c.onSt = false; c.lvl = 0; }
+            else if (t > S.run) { c.onSt = false; c.lvl = 1; }
+            else if (Math.abs(u) > hw) { const k = (Math.abs(u) - hw) * (u > 0 ? -1 : 1); pos.x += S.px * k; pos.z += S.pz * k; return true; }
+            return false;
+        }
+        const lim = hw + pr;
+        if (t >= 0 && t <= S.run && Math.abs(u) <= hw) { c.onSt = true; return false; }
+        if (Math.abs(u) >= lim) return false;
+        const dL = u + lim, dR = lim - u;
+        if (c.lvl !== 1) {
+            if (t < 0 || t >= S.run + pr) return false;
+            const dT = S.run + pr - t, m = Math.min(dL, dR, dT);
+            if (m === dT) { pos.x += S.ax * dT; pos.z += S.az * dT; } else if (m === dL) { pos.x -= S.px * dL; pos.z -= S.pz * dL; } else { pos.x += S.px * dR; pos.z += S.pz * dR; }
+            return true;
+        }
+        if (t <= -pr || t >= S.run) return false;
+        const dB = t + pr, m = Math.min(dL, dR, dB);
+        if (m === dB) { pos.x -= S.ax * dB; pos.z -= S.az * dB; } else if (m === dL) { pos.x -= S.px * dL; pos.z -= S.pz * dL; } else { pos.x += S.px * dR; pos.z += S.pz * dR; }
+        return true;
+    },
     _setIn(ent, c, on) {
-        c.in = on;
+        c.in = on; c.lvl = 0; c.onSt = false;
         if (on) { if (this._in && this._in !== c) { this._in.in = false; } this._in = c; }
         else if (this._in === c) this._in = null;
         for (const e of this._live) e.mesh.material = (on && e === ent) ? this.materialIn : this.material;
     },
     // Wysokość podłogi, gdy gracz jest w budynku (inaczej null = teren)
-    floorAt() { return this._in && this._in.door ? this._in.door.fy : null; },
+    floorAt() { const c = this._in; return c && c.door ? (c.lvl === 1 && c.stairs ? c.stairs.y1 : c.door.fy) : null; },
     // Wysokość pod stopami (terrainY = wysokość terenu): podłoga w budynku, wierzch stopnia przed drzwiami, inaczej null (= teren)
     heightAt(x, z, terrainY) {
-        if (this._in && this._in.door) return this._in.door.fy;
+        if (this._in && this._in.door) {
+            const c = this._in, S = c.stairs;
+            if (S) {
+                if (c.onSt) { const t = ((x - S.x) * S.ax + (z - S.z) * S.az) / S.run; return c.door.fy + S.rise * Math.max(0, Math.min(1, t)); }
+                if (c.lvl === 1) return S.y1;
+            }
+            return c.door.fy;
+        }
         for (const ent of this._live) for (const c of ent.cols) {
             const D = c.door; if (!D) continue;
             const bb = c.bb; if (x < bb[0] - 1.5 || x > bb[2] + 1.5 || z < bb[1] - 1.5 || z > bb[3] + 1.5) continue;
@@ -511,7 +638,7 @@ const Buildings = {
         this._scene = this._scene || scene;
         if (!this._scene) return;
         // przezroczystość wnętrza: płaszczyzna cięcia opada do (podłoga + wzrost 2/3 gracza), po wyjściu wraca wysoko
-        const tgt = this._in && this._in.door ? this._in.door.fy + this.config.cutHeight : pos.y + 60;
+        const tgt = this._in && this._in.door ? (this._in.lvl === 1 && this._in.stairs ? this._in.stairs.y1 : this._in.door.fy) + this.config.cutHeight : pos.y + 60;
         if (this._cut == null) this._cut = tgt;
         this._cut += Math.max(-60 * delta, Math.min(60 * delta, tgt - this._cut));
         this.cutU.value.set(pos.x, pos.z, (!this._in && this._cut > pos.y + 30) ? 1e4 : this._cut, this.cutRadius);
@@ -590,6 +717,8 @@ class _Mesh {
     // podłoga: widoczna z góry także gdy budynek jest przeźroczysty (BackSide)
     floorTri(a, b, c, col) { this.tri(a, b, c, col, [0, -1, 0]); }   // front od dołu => od góry tył: shader odwraca normalną w górę
     quad(a, b, c, d, col, nrm) { this.tri(a, b, c, col, nrm); this.tri(a, c, d, col, nrm); }
+    // dwustronny (widoczny także od tyłu, np. w trybie BackSide wnętrza)
+    quad2(a, b, c, d, col, nrm) { this.quad(a, b, c, d, col, nrm); this.quad(a, b, c, d, col, [-nrm[0], -nrm[1], -nrm[2]]); }
     finish(cols) { return { p: new Float32Array(this.p), n: new Float32Array(this.n), c: new Float32Array(this.c), cols }; }
 }
 if (typeof module !== 'undefined') module.exports = Buildings;
