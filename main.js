@@ -244,7 +244,6 @@ function initGame() {
 
     camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
     renderer = new THREE.WebGLRenderer({ antialias: ANTIALIAS, powerPreference: "high-performance" });
-    renderer.localClippingEnabled = true;     // przezroczyste wnętrza budynków (buildings.js, płaszczyzna cięcia)
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(PIXEL_RATIO);
     container.appendChild(renderer.domElement);
@@ -475,6 +474,7 @@ function animate() {
     Plants.resolveCollision(playerGroup.position, Mount.active ? 0.8 : null);   // pnie drzew i krzaki są twarde (wierzchowiec jest szerszy)
     Buildings.resolveCollision(playerGroup.position, Mount.active ? 0.9 : null, !Mount.active);   // ściany budynków też (gracz może wejść drzwiami)
     Places.tick(playerGroup.position.x, playerGroup.position.z, delta);   // nazwy i herby miejscowości (lokalnie)
+    Buildings.cutRadius = camera.position.distanceTo(playerGroup.position) + Buildings.config.cutMargin;   // cięcie tylko w zasięgu kamery
     Buildings.update(delta, playerGroup.position, scene);          // drzwi otwierają się same
     avatar.update(delta, Mount.update(delta, playerController.state));   // na wierzchowcu: poza siedząca, bez IK stóp
     Enemies.update(delta, getTerrainHeight);          // wilki (z serwera) + pasek życia

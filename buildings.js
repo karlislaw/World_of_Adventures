@@ -24,7 +24,7 @@ const Buildings = {
         foundation: 0.9, wallT: 0.35,      // [m] wysokość kamiennego cokołu
         floorH: 3.2,          // [m] wysokość kondygnacji (okna co kondygnację)
         eaves: 0.45,          // [m] okap dachu
-        playerRadius: 0.4, cutHeight: 1.2     // [m] promień gracza przy kolizji ze ścianami
+        playerRadius: 0.4, cutHeight: 1.2, cutMargin: 2     // [m] promień gracza przy kolizji ze ścianami
     },
 
     // Style: ściany (paleta), dach (paleta), belki, cokół, pochylenie dachu, czy ma okna / belkowanie
@@ -398,17 +398,31 @@ const Buildings = {
     // =================================================================
     _live: [],          // żywe chunki: { group, cols, mesh }
     _in: null,          // wpis kolizji budynku, w którym stoi gracz
-    _leaves: [], _pool: [], _t: 0, _scene: null, _cut: null,
+    _leaves: [], _pool: [], _t: 0, _scene: null, _cut: null, cutRadius: 12,   // cutRadius: ustawia main.js co klatkę
 
     init() {
-        // Płaszczyzna cięcia (świat): gdy gracz jest w budynku, wszystko co budynkowe (ściany, dachy, parapety, inne budynki, drzwi)
-        // powyżej config.cutHeight nad podłogą znika - kamera widzi postać. Poza budynkiem płaszczyzna jest wysoko (nic nie ucina).
-        this.cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e4);
-        const clip = [this.cutPlane];
-        this.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: clip });
-        this.materialIn = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.BackSide, clippingPlanes: clip });   // w środku: ściany zwrócone do kamery znikają
-        this.leafMat = new THREE.MeshLambertMaterial({ color: 0x4a3020, clippingPlanes: clip });
+        // Cięcie: gdy gracz jest w budynku, wszystko co budynkowe (ściany, dachy, parapety, inne budynki, drzwi) w zasięgu kamery
+        // powyżej config.cutHeight nad podłogą znika - kamera widzi postać. Poza budynkiem wysokość cięcia jest ogromna (nic nie ucina).
+        // Cięcie działa tylko w promieniu cutRadius od gracza (ustawia main.js = odległość kamery + zapas): dalsze budynki wyglądają normalnie.
+        // uCut = (x gracza, z gracza, wysokość cięcia, promień); fragmenty wyżej niż cięcie i bliżej niż promień są odrzucane.
+        this.cutU = { value: new THREE.Vector4(0, 0, 1e4, 0) };
+        this.material = this._cutMat(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+        this.materialIn = this._cutMat(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.BackSide }));   // w środku: ściany zwrócone do kamery znikają
+        this.leafMat = this._cutMat(new THREE.MeshLambertMaterial({ color: 0x4a3020 }));
         this.leafGeo = new THREE.BoxGeometry(1.1, 2.1, 0.07); this.leafGeo.translate(0.55, 1.05, 0);   // zawias w punkcie 0
+    },
+
+    _cutMat(m) {
+        const U = this.cutU;
+        m.onBeforeCompile = (sh) => {
+            sh.uniforms.uCut = U;
+            sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBPos;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+            sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBPos;\nuniform vec4 uCut;')
+                .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n{ vec2 dd = vBPos.xz - uCut.xy; if (vBPos.y > uCut.z && dot(dd, dd) < uCut.w * uCut.w) discard; }');
+        };
+        m.customProgramCacheKey = () => 'woaBuildingCut';
+        return m;
     },
 
     // Dodaje budynki chunka do grupy. data = wynik generate()
@@ -500,7 +514,7 @@ const Buildings = {
         const tgt = this._in && this._in.door ? this._in.door.fy + this.config.cutHeight : pos.y + 60;
         if (this._cut == null) this._cut = tgt;
         this._cut += Math.max(-60 * delta, Math.min(60 * delta, tgt - this._cut));
-        this.cutPlane.constant = (!this._in && this._cut > pos.y + 30) ? 1e4 : this._cut;
+        this.cutU.value.set(pos.x, pos.z, (!this._in && this._cut > pos.y + 30) ? 1e4 : this._cut, this.cutRadius);
         this._t -= delta;
         if (this._t <= 0) {
             this._t = 0.3;
