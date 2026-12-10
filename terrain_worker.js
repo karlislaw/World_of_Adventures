@@ -79,7 +79,9 @@ function addWaterway(w) {
     addLine(waterGrid, w.points, w.width * 0.5, 0);
 }
 
+let maxBuildingR = 0;           // największy promień budynku (od środka do najdalszego rogu)
 function addBuilding(b) {
+    if (b.pts) { let r = 0; for (let i = 0; i < b.pts.length; i += 2) r = Math.max(r, Math.hypot(b.pts[i], b.pts[i + 1])); if (r > maxBuildingR) maxBuildingR = r; }
     const k = ck(Math.floor(b.cx / CELL), Math.floor(b.cz / CELL));
     let arr = buildingGrid.get(k);
     if (!arr) { arr = []; buildingGrid.set(k, arr); }
@@ -248,7 +250,8 @@ function generateChunkData(cx, cz) {
 
     // Budynki z sąsiedztwa: teren pod nimi (i metr wokół) wyrównujemy do podłogi, żeby trawa nie wystawała przez deski
     const nearB = [];
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const arr = buildingGrid.get(ck(cx + dx, cz + dz)); if (arr) for (const b of arr) nearB.push(b); }
+    const nr = Math.min(8, Math.max(1, Math.ceil((maxBuildingR + 3) / CELL) + 1));     // duże budynki sięgają dalej niż sąsiednie chunki
+    for (let dx = -nr; dx <= nr; dx++) for (let dz = -nr; dz <= nr; dz++) { const arr = buildingGrid.get(ck(cx + dx, cz + dz)); if (arr) for (const b of arr) nearB.push(b); }
     if (nearB.length) Buildings.flattenGrid(hg, G, ox, oz, C, nearB, (gx, gz) => heights.sample(gx, gz));
 
     const lists = chunkAreaLists(ox, oz);

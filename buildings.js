@@ -96,8 +96,8 @@ const Buildings = {
         for (const b of near) {
             if (!b.pts || b.pts.length < 6) continue;
             let fl; try { fl = this.floorLevel(b, heightAt); } catch (e) { continue; }
-            const r = (b.r || 0) + P.margin + 2;
-            if (Math.abs(b.cx - (ox + C / 2)) > C / 2 + r + 2 || Math.abs(b.cz - (oz + C / 2)) > C / 2 + r + 2) continue;
+            if (!b._bb) { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < b.pts.length; i += 2) { x0 = Math.min(x0, b.pts[i]); x1 = Math.max(x1, b.pts[i]); z0 = Math.min(z0, b.pts[i + 1]); z1 = Math.max(z1, b.pts[i + 1]); } b._bb = [b.cx + x0, b.cz + z0, b.cx + x1, b.cz + z1]; }
+            if (ox + C + 1 < b._bb[0] - P.margin - 1 || ox - 1 > b._bb[2] + P.margin + 1 || oz + C + 1 < b._bb[1] - P.margin - 1 || oz - 1 > b._bb[3] + P.margin + 1) continue;
             const y = fl.gy - P.drop;
             for (let z = -1; z <= C + 1; z++) for (let x = -1; x <= C + 1; x++) {
                 const dd = this.padDist(b.pts, ox + x - b.cx, oz + z - b.cz);
