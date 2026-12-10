@@ -19,8 +19,8 @@ const osmParser = new OsmParser(geoService);
 let heightField = null;
 let worker = null;
 let spawn = { x: 0, z: 0, info: null };      // pozycja startowa gracza we współrzędnych świata + opis źródła pozycji
-const getTerrainHeight = (gx, gz) => heightField.sample(gx, gz);
-const playerHeight = (gx, gz) => { const t = heightField.sample(gx, gz), f = Buildings.heightAt(gx, gz, t); return f != null ? f : t; };   // w budynku: podłoga, na stopniu przed drzwiami: stopień
+const getTerrainHeight = (gx, gz) => Buildings.padTerrain(gx, gz, heightField.sample(gx, gz));   // teren z wyrównaniem pod budynkami
+const playerHeight = (gx, gz) => { const t = getTerrainHeight(gx, gz), f = Buildings.heightAt(gx, gz, t); return f != null ? f : t; };   // w budynku: podłoga, na stopniu przed drzwiami: stopień
 
 // Punkt zerowy świata = środek regionu (siatka ok. 22 x 22 km), w którym jest gracz - patrz geoService.regionOrigin.
 // Dzięki temu wszyscy gracze z tej okolicy dostają ten sam las, te same kamienie i te same chunki,

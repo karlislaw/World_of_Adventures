@@ -246,6 +246,11 @@ function generateChunkData(cx, cz) {
         }
     }
 
+    // Budynki z sąsiedztwa: teren pod nimi (i metr wokół) wyrównujemy do podłogi, żeby trawa nie wystawała przez deski
+    const nearB = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const arr = buildingGrid.get(ck(cx + dx, cz + dz)); if (arr) for (const b of arr) nearB.push(b); }
+    if (nearB.length) Buildings.flattenGrid(hg, G, ox, oz, C, nearB, (gx, gz) => heights.sample(gx, gz));
+
     const lists = chunkAreaLists(ox, oz);
     const waterAreas = lists.water || [];
     const groundKinds = GROUND_ORDER.filter(k => lists[k]);

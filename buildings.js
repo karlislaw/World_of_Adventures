@@ -49,26 +49,73 @@ const Buildings = {
     generate(ctx) {
         const g = new _Mesh(), cols = [];
         for (const b of ctx.ownBuildings) {
-            let minH = Infinity;
-            const p = b.pts;
-            for (let i = 0; i < p.length; i += 2) {
-                const hh = ctx.heightAt(b.cx + p[i], b.cz + p[i + 1]);
-                if (hh < minH) minH = hh;
-            }
-            if (!isFinite(minH)) minH = ctx.heightAt(b.cx, b.cz);
-            // poziom podłogi = wysokość terenu we wnętrzu (siatka co ~2 m), żeby teren nie wystawał przez podłogę; do +1,5 m nad najniższym narożnikiem
-            let hi = minH, bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
-            for (let i = 0; i < p.length; i += 2) { bx0 = Math.min(bx0, p[i]); bx1 = Math.max(bx1, p[i]); bz0 = Math.min(bz0, p[i + 1]); bz1 = Math.max(bz1, p[i + 1]); }
-            const inPoly = (x, z) => { let ins = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { if ((p[i + 1] > z) !== (p[j + 1] > z) && x < (p[j] - p[i]) * (z - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) ins = !ins; } return ins; };
-            const stp = Math.max(1.5, Math.max(bx1 - bx0, bz1 - bz0) / 12);
-            for (let x = bx0 + stp / 2; x < bx1; x += stp) for (let z = bz0 + stp / 2; z < bz1; z += stp) { if (!inPoly(x, z)) continue; const hh = ctx.heightAt(b.cx + x, b.cz + z); if (isFinite(hh) && hh > hi) hi = hh; }
-            const gy = Math.min(hi, minH + 1.5);
+            const fl = this.floorLevel(b, ctx.heightAt), minH = fl.minH, gy = fl.gy;
             try {
                 const info = this._building(g, b, minH - this.config.sink, gy, ctx.ox, ctx.oz);
                 if (info) cols.push(info);
             } catch (err) { /* zepsuty obrys z OSM - pomijamy ten budynek */ }
         }
         return g.finish(cols);
+    },
+
+    // Poziom podłogi budynku (gy) i najniższy punkt (minH): z wysokości terenu w narożnikach i we wnętrzu (siatka co ~2 m).
+    // gy leży najwyżej 1,5 m nad najniższym narożnikiem. Wynik jest zapamiętany w b._fl (te same dane liczy teren i budynek).
+    floorLevel(b, heightAt) {
+        if (b._fl) return b._fl;
+        const p = b.pts;
+        let minH = Infinity;
+        for (let i = 0; i < p.length; i += 2) { const hh = heightAt(b.cx + p[i], b.cz + p[i + 1]); if (hh < minH) minH = hh; }
+        if (!isFinite(minH)) minH = heightAt(b.cx, b.cz);
+        let hi = minH, bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
+        for (let i = 0; i < p.length; i += 2) { bx0 = Math.min(bx0, p[i]); bx1 = Math.max(bx1, p[i]); bz0 = Math.min(bz0, p[i + 1]); bz1 = Math.max(bz1, p[i + 1]); }
+        const stp = Math.max(1.5, Math.max(bx1 - bx0, bz1 - bz0) / 12);
+        for (let x = bx0 + stp / 2; x < bx1; x += stp) for (let z = bz0 + stp / 2; z < bz1; z += stp) {
+            if (this.padDist(p, x, z) > 0) continue;
+            const hh = heightAt(b.cx + x, b.cz + z); if (isFinite(hh) && hh > hi) hi = hh;
+        }
+        return (b._fl = { minH, gy: Math.min(hi, minH + 1.5) });
+    },
+    // Odległość punktu od obrysu na zewnątrz (0 = wewnątrz); p = [x,z,...] względem tego samego początku co punkt
+    padDist(p, x, z) {
+        const n = p.length / 2;
+        let inside = false, bd = 1e18;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+            const xi = p[2 * i], zi = p[2 * i + 1], xj = p[2 * j], zj = p[2 * j + 1];
+            if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+            const dx = xj - xi, dz = zj - zi, l2 = dx * dx + dz * dz;
+            let t = l2 > 0 ? ((x - xi) * dx + (z - zi) * dz) / l2 : 0; t = Math.max(0, Math.min(1, t));
+            const qx = xi + dx * t - x, qz = zi + dz * t - z, d2 = qx * qx + qz * qz; if (d2 < bd) bd = d2;
+        }
+        return inside ? 0 : Math.sqrt(bd);
+    },
+    // Teren pod budynkiem jest wyrównany do podłogi (pad) wraz z pasem 1 m wokół, dalej płynnie wraca do terenu
+    config_pad: { margin: 1.0, fade: 1.0, drop: 0.12 },
+    // Zmienia siatkę wysokości chunka (worker): hg[(z+1)*G+(x+1)], indeksy x,z in [-1..C+1]
+    flattenGrid(hg, G, ox, oz, C, near, heightAt) {
+        const P = this.config_pad;
+        for (const b of near) {
+            if (!b.pts || b.pts.length < 6) continue;
+            let fl; try { fl = this.floorLevel(b, heightAt); } catch (e) { continue; }
+            const r = (b.r || 0) + P.margin + 2;
+            if (Math.abs(b.cx - (ox + C / 2)) > C / 2 + r + 2 || Math.abs(b.cz - (oz + C / 2)) > C / 2 + r + 2) continue;
+            const y = fl.gy - P.drop;
+            for (let z = -1; z <= C + 1; z++) for (let x = -1; x <= C + 1; x++) {
+                const dd = this.padDist(b.pts, ox + x - b.cx, oz + z - b.cz);
+                if (dd <= P.margin) hg[(z + 1) * G + (x + 1)] = y;
+            }
+        }
+    },
+    // Główny wątek: wysokość terenu z uwzględnieniem wyrównania pod budynkami (spójna z siatką z workera)
+    padTerrain(x, z, terrainY) {
+        const P = this.config_pad;
+        for (const ent of this._live) for (const c of ent.cols) {
+            if (c.gy == null) continue;
+            const bb = c.bb; if (x < bb[0] - P.margin - P.fade - 0.1 || x > bb[2] + P.margin + P.fade + 0.1 || z < bb[1] - P.margin - P.fade - 0.1 || z > bb[3] + P.margin + P.fade + 0.1) continue;
+            const dd = this.padDist(c.pts, x, z), y = c.gy - P.drop;
+            if (dd <= P.margin) return y;
+            if (dd < P.margin + P.fade) { const w = (dd - P.margin) / P.fade; return y + (terrainY - y) * w; }
+        }
+        return terrainY;
     },
 
     // bufory do transferu z workera
@@ -191,7 +238,7 @@ const Buildings = {
         let minx = 1e9, minz = 1e9, maxx = -1e9, maxz = -1e9;
         const wp = [];
         for (let i = 0; i < n; i++) { const x = b.cx + pts[2 * i], z = b.cz + pts[2 * i + 1]; wp.push(x, z); minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
-        return { pts: wp, bb: [minx, minz, maxx, maxz], door, stairs };
+        return { pts: wp, bb: [minx, minz, maxx, maxz], door, stairs, gy: groundY };
     },
 
     // Piętro: strop z otworem na schody + prosty bieg schodów wzdłuż dłuższej osi. Zwraca opis do kolizji albo null.
@@ -600,6 +647,7 @@ const Buildings = {
     floorAt() { const c = this._in; return c && c.door ? (c.lvl === 1 && c.stairs ? c.stairs.y1 : c.door.fy) : null; },
     // Wysokość pod stopami (terrainY = wysokość terenu): podłoga w budynku, wierzch stopnia przed drzwiami, inaczej null (= teren)
     heightAt(x, z, terrainY) {
+        terrainY = terrainY == null ? terrainY : this.padTerrain(x, z, terrainY);
         if (this._in && this._in.door) {
             const c = this._in, S = c.stairs;
             if (S) {
