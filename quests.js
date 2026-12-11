@@ -7,7 +7,43 @@
 //  Dane cmentarzy: cemetery.js (OSM). Nic z tego nie jest wysyłane na nasz serwer.
 // =====================================================================
 const Quests = {
-    isOpen: false, _tab: 'public', _cem: null, _ent: null, _near: null, _state: 'idle', _seq: 0,
+    TTL: 3600e3,                 // zadanie odświeża się samo po godzinie (nowy losowy cmentarz)
+    START_DELAY: 15000,          // wyszukiwanie rusza chwilę po starcie gry, żeby nie przeszkadzać w ładowaniu świata
+    isOpen: false, _tab: 'public', _quest: null, _searching: false, _seq: 0, _timer: null,
+    // _quest = { cem, ent, t (kiedy gotowe), seen } albo null, gdy zadania jeszcze nie ma (wtedy tablica jest pusta, bez wykrzyknika)
+
+    // Start w tle (main.js): odczyt zapisanego zadania (jeśli młodsze niż godzina), inaczej wyszukanie nowego; co minutę sprawdza wygaśnięcie
+    start() {
+        if (this._timer) return;
+        try {
+            const s = JSON.parse(localStorage.getItem('woa_quest') || 'null');
+            if (s && s.cem && s.ent && Date.now() - s.t < this.TTL) this._quest = s;
+        } catch (e) { }
+        this._sync();
+        if (!this._quest) this._search();
+        this._timer = setInterval(() => {
+            if (this._quest && Date.now() - this._quest.t >= this.TTL) { this._quest = null; this._save(); this._sync(); if (this.isOpen) this._render(); }
+            if (!this._quest && !this._searching) this._search();
+        }, 60000);
+    },
+    _save() { try { if (this._quest) localStorage.setItem('woa_quest', JSON.stringify(this._quest)); else localStorage.removeItem('woa_quest'); } catch (e) { } },
+    // wykrzyknik nad tablicą: gdy zadanie jest gotowe i jeszcze go nie otwarto
+    _sync() { if (typeof NoticeBoard !== 'undefined') NoticeBoard.setMark(!!(this._quest && !this._quest.seen)); },
+
+    async _search() {
+        if (this._searching) return;
+        this._searching = true; const seq = ++this._seq;
+        try {
+            await new Promise(r => setTimeout(r, this._quest || this._started ? 0 : this.START_DELAY)); this._started = true;
+            const cem = await Cemeteries.randomEurope(geoService);
+            if (!cem) throw new Error('brak');
+            const ent = await Cemeteries.entrance(geoService, cem);
+            if (seq !== this._seq) return;
+            this._quest = { cem: { name: cem.name, anchor: cem.anchor, lat: cem.lat, lon: cem.lon }, ent, t: Date.now(), seen: false };
+            this._save(); this._sync(); if (this.isOpen) this._render();
+        } catch (e) { setTimeout(() => { if (!this._quest) this._search(); }, 120000); }     // sieć/Overpass zawiodły: ponowna próba za 2 minuty
+        this._searching = false;
+    },
 
     _build() {
         if (this._el) return;
@@ -50,58 +86,29 @@ const Quests = {
         this._build();
         for (const w of [typeof Inventory !== 'undefined' && Inventory, typeof Crafting !== 'undefined' && Crafting, typeof Hud !== 'undefined' && Hud, typeof Sheet !== 'undefined' && Sheet, typeof MapWin !== 'undefined' && MapWin]) if (w && w.isOpen) w.close();
         this.isOpen = true; this._el.classList.add('open');
+        if (this._quest && !this._quest.seen) { this._quest.seen = true; this._save(); this._sync(); }      // wykrzyknik znika po otwarciu tablicy
         this._render();
-        if (this._state === 'idle' || this._state === 'error') this._prepare();
     },
     close() { this.isOpen = false; if (this._el) this._el.classList.remove('open'); },
-
-    // szukamy: najbliższego cmentarza od gracza (niezależnie od odległości) i losowego cmentarza z Europy wraz z miejscem przed wejściem
-    async _prepare() {
-        const seq = ++this._seq; this._state = 'loading'; this._near = null; this._render();
-        try {
-            if (typeof playerGroup !== 'undefined' && playerGroup && typeof geoService !== 'undefined') {
-                const ll = geoService.mToLatLon(playerGroup.position.x, playerGroup.position.z);
-                Cemeteries.nearest(geoService, ll.lat, ll.lon).then((n) => { if (seq !== this._seq) return; this._near = n ? { n, from: ll } : false; this._render(); }).catch(() => { if (seq === this._seq) { this._near = false; this._render(); } });
-            }
-            const cem = await Cemeteries.randomEurope(geoService);
-            if (seq !== this._seq) return;
-            if (!cem) throw new Error('nie znaleziono');
-            this._cem = cem; this._render();
-            this._ent = await Cemeteries.entrance(geoService, cem);
-            if (seq !== this._seq) return;
-            this._state = 'ready';
-        } catch (e) { if (seq === this._seq) this._state = 'error'; }
-        if (seq === this._seq) this._render();
-    },
 
     _fmtKm(m) { return m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',') + ' km'; },
     _mk(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; },
 
     _personalList() { return []; },
     _publicList() {
+        const Q = this._quest; if (!Q) return [];
+        const c = Q.cem, left = Math.max(0, this.TTL - (Date.now() - Q.t)), mins = Math.ceil(left / 60000);
         const q = this._mk('div', 'qw-q');
         q.appendChild(this._mk('h3', '', 'Oczyść cmentarz z nieumarłych'));
         q.appendChild(this._mk('p', '', 'Nieumarli zalegli na starym cmentarzu. Zbierz drużynę i przepędź ich, zanim wyjdą poza jego mury.'));
-        let where;
-        if (this._state === 'loading' && !this._cem) where = 'Miejsce: szukam cmentarza…';
-        else if (this._state === 'error' && !this._cem) where = 'Miejsce: nie udało się znaleźć cmentarza (sprawdź połączenie i spróbuj ponownie).';
-        else if (this._cem) where = 'Miejsce: ' + (this._cem.name || 'cmentarz') + (this._cem.anchor ? ' (okolice: ' + this._cem.anchor + ')' : '') + (this._state === 'loading' ? ' — szukam wejścia…' : '');
-        q.appendChild(this._mk('p', 'qw-dim', where));
-        if (this._near) {
-            const n = this._near.n, f = this._near.from;
-            q.appendChild(this._mk('p', 'qw-dim', 'Najbliższy cmentarz od Ciebie: ' + this._fmtKm(n.dist) + ', ' + Cemeteries.compass(f.lat, f.lon, n.lat, n.lon) + (n.name ? ' (' + n.name + ')' : '')));
-        } else if (this._near === false) q.appendChild(this._mk('p', 'qw-dim', 'Najbliższego cmentarza od Ciebie nie znaleziono (do 500 km).'));
-        q.appendChild(this._mk('p', 'qw-dim', 'Nagroda: wkrótce.'));
+        q.appendChild(this._mk('p', 'qw-dim', 'Miejsce: ' + (c.name || 'cmentarz') + (c.anchor ? ' (okolice: ' + c.anchor + ')' : '')));
+        q.appendChild(this._mk('p', 'qw-dim', 'Nagroda: wkrótce. Ogłoszenie wisi jeszcze ok. ' + (mins >= 60 ? '1 godz.' : mins + ' min') + '.'));
         const row = this._mk('div', 'qw-row');
-        const go = this._mk('button', 'qw-btn', this._state === 'loading' ? 'Szukam…' : 'Szybka podróż');
-        go.disabled = this._state !== 'ready';
+        const go = this._mk('button', 'qw-btn', 'Szybka podróż');
         go.addEventListener('click', () => this._travel());
-        const re = this._mk('button', 'qw-btn sec', 'Inny cmentarz');
-        re.disabled = this._state === 'loading';
-        re.addEventListener('click', () => { this._cem = null; this._ent = null; this._state = 'idle'; this._prepare(); });
-        row.append(go, re);
+        row.appendChild(go);
         q.appendChild(row);
-        q.appendChild(this._mk('p', 'qw-dim', 'Podróż przeładuje grę i postawi Cię przed wejściem na cmentarz. W razie śmierci wrócisz tam, gdzie się pojawiłeś.'));
+        q.appendChild(this._mk('p', 'qw-dim', 'Podróż przeniesie Cię przed wejście na cmentarz. W razie śmierci wrócisz tam, gdzie się pojawiłeś.'));
         return [q];
     },
 
@@ -110,16 +117,18 @@ const Quests = {
         for (const b of this._el.querySelectorAll('.qw-tab')) b.classList.toggle('on', b.dataset.t === this._tab);
         this._body.textContent = '';
         const list = this._tab === 'personal' ? this._personalList() : this._publicList();
-        if (!list.length) this._body.appendChild(this._mk('div', 'qw-empty', 'Brak zadań osobistych. Wkrótce.'));
+        if (!list.length) this._body.appendChild(this._mk('div', 'qw-empty', this._tab === 'personal' ? 'Brak zadań osobistych. Wkrótce.' : 'Brak ogłoszeń. Zajrzyj tu później.'));
         for (const x of list) this._body.appendChild(x);
     },
 
     _travel() {
-        if (this._state !== 'ready' || !this._ent || !this._cem) return;
-        const t = { lat: this._ent.lat, lon: this._ent.lon, face: { lat: this._ent.faceLat, lon: this._ent.faceLon }, name: this._cem.name || 'cmentarz', charId: (typeof Multiplayer !== 'undefined' && Multiplayer.charId) || '', t: Date.now() };
+        const Q = this._quest; if (!Q) return;
+        let lk = null; try { if (typeof Appearance !== 'undefined' && Appearance.current) lk = Appearance.encode(Appearance.current); } catch (e) { }
+        const t = { lat: Q.ent.lat, lon: Q.ent.lon, face: { lat: Q.ent.faceLat, lon: Q.ent.faceLon }, name: Q.cem.name || 'cmentarz', charId: (typeof Multiplayer !== 'undefined' && Multiplayer.charId) || '', lk, t: Date.now() };
         try { localStorage.setItem('woa_travel', JSON.stringify(t)); } catch (e) { if (typeof Inventory !== 'undefined') Inventory.toast('Nie mogę zapisać celu podróży'); return; }
-        this._body.textContent = ''; this._body.appendChild(this._mk('div', 'qw-empty', 'Podróżuję…'));
-        setTimeout(() => location.reload(), 150);
+        this.close();
+        if (typeof TravelScreen !== 'undefined') TravelScreen.show(t.name, lk);       // animacja jazdy na środku ekranu; w tym czasie gra przeładowuje się z nowym miejscem
+        setTimeout(() => location.reload(), 900);
     }
 };
 if (typeof module !== 'undefined') module.exports = Quests;

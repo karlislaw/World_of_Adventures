@@ -20,6 +20,14 @@ const Cemeteries = {
     HIGHWAYS: 'residential|service|unclassified|living_street|tertiary|secondary|primary|track|pedestrian|footway|path|cycleway',
     M_LAT: 111132,
 
+    // Własna kolejka zapytań (jedno po drugim, z przerwą), niezależna od kolejki ładowania terenu w geoService - wyszukiwanie w tle nie spowalnia gry
+    _chain: Promise.resolve(),
+    _q(geo, query) {
+        const run = this._chain.then(() => geo._overpassTry(query));
+        const pause = () => new Promise(r => setTimeout(r, 1500));
+        this._chain = run.then(pause, pause);
+        return run;
+    },
     _dist(a, b, c, d) { const dx = (d - b) * 111320 * Math.cos((a + c) / 2 * Math.PI / 180), dz = (c - a) * 111132; return Math.hypot(dx, dz); },
     // kierunek od punktu 1 do 2 w ujęciu kompasu (N, NE, ...) - po polsku
     compass(lat1, lon1, lat2, lon2) {
@@ -40,7 +48,7 @@ const Cemeteries = {
     // Najbliższy cmentarz; null tylko gdy w promieniu 500 km nie ma żadnego (albo sieć zawodzi)
     async nearest(geo, lat, lon) {
         for (const km of [3, 10, 30, 80, 200, 500]) {
-            let els; try { els = await geo._overpassQueued(this._around(km * 1000, lat, lon, 60)); } catch (e) { return null; }
+            let els; try { els = await this._q(geo, this._around(km * 1000, lat, lon, 60)); } catch (e) { return null; }
             let best = null, bd = 1e12;
             for (const el of els || []) { const c = this._norm(el); if (!c) continue; const d = this._dist(lat, lon, c.lat, c.lon); if (d < bd) { bd = d; best = c; } }
             if (best) { best.dist = bd; return best; }
@@ -53,7 +61,7 @@ const Cemeteries = {
         const pool = this.ANCHORS.slice();
         for (let tries = 0; tries < 5 && pool.length; tries++) {
             const a = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
-            let els; try { els = await geo._overpassQueued(this._around(35000, a[1], a[2], 80)); } catch (e) { continue; }
+            let els; try { els = await this._q(geo, this._around(35000, a[1], a[2], 80)); } catch (e) { continue; }
             const list = (els || []).map(e => this._norm(e)).filter(Boolean);
             if (!list.length) continue;
             const c = list[Math.floor(Math.random() * list.length)];
@@ -69,7 +77,7 @@ const Cemeteries = {
         if (c.type === 'node') return fallback;
         let ring = null;
         try {
-            const els = await geo._overpassQueued(`[out:json][timeout:40];${c.type}(${c.id});out geom;`);
+            const els = await this._q(geo, `[out:json][timeout:40];${c.type}(${c.id});out geom;`);
             const el = els && els[0];
             if (el && el.type === 'way' && el.geometry) ring = el.geometry.map(p => [p.lon, p.lat]);
             else if (el && el.type === 'relation' && el.members) {
@@ -104,7 +112,7 @@ const Cemeteries = {
         const pad = 70, s = lat0 + (miny - pad) / mLat, n = lat0 + (maxy + pad) / mLat, w = lon0 + (minx - pad) / mLon, e = lon0 + (maxx + pad) / mLon, bb = `${s},${w},${n},${e}`;
         let gates = [], roads = [];
         try {
-            const els = await geo._overpassQueued(`[out:json][timeout:40];(node["entrance"](${bb});node["barrier"="gate"](${bb});way["highway"~"^(${this.HIGHWAYS})$"](${bb}););out geom;`);
+            const els = await this._q(geo, `[out:json][timeout:40];(node["entrance"](${bb});node["barrier"="gate"](${bb});way["highway"~"^(${this.HIGHWAYS})$"](${bb}););out geom;`);
             for (const el of els || []) {
                 if (el.type === 'node') gates.push(to(el.lon, el.lat));
                 else if (el.type === 'way' && el.geometry) {

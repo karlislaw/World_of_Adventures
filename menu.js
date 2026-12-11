@@ -57,14 +57,26 @@ const Menu = {
         this._paintStatus();
     },
 
-    // Po szybkiej podróży (przeładowanie gry): sam wchodzi postacią do gry, gdy lista postaci i świat są gotowe (do ok. 60 s)
-    autoPlay(charId) {
-        let n = 0;
-        const t = setInterval(() => {
-            if (++n > 150 || !this.isOpen) { clearInterval(t); return; }
-            const c = this._chars().find(x => x.id === charId && !x.deleteAt);
-            if (this._ready && c) { clearInterval(t); this._play(c); }
-        }, 400);
+    // Po szybkiej podróży (przeładowanie gry): bez klikania w menu wchodzi postacią do gry, gdy konto jest zalogowane, a świat gotowy.
+    // Przy niepowodzeniu (do 2 min) chowa ekran podróży, żeby można było wejść ręcznie.
+    async autoPlay(charId) {
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms)), t0 = Date.now();
+        const fail = () => { if (typeof TravelScreen !== 'undefined') TravelScreen.finish(true); };
+        try {
+            while (Date.now() - t0 < 120000 && this.isOpen) {
+                if (typeof Auth !== 'undefined' && Auth.isLoggedIn && typeof Multiplayer !== 'undefined' && Multiplayer.serverUrl()) {
+                    await Multiplayer.ensureConnected();
+                    await Multiplayer.listChars();
+                    const c = this._chars().find(x => x.id === charId && !x.deleteAt);
+                    if (!c) break;
+                    while (!this._ready && Date.now() - t0 < 120000) await sleep(300);
+                    if (this.isOpen) { if (typeof TravelScreen !== 'undefined') TravelScreen.setText('Wchodzę do gry…'); this._play(c); }
+                    return;
+                }
+                await sleep(400);
+            }
+        } catch (e) { /* zostaje ręczne wejście */ }
+        fail();
     },
 
     // komunikat u dołu ekranu (błąd, postęp)

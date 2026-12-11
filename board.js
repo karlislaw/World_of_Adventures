@@ -65,6 +65,23 @@ const NoticeBoard = {
         return true;
     },
 
+    // Żółty wykrzyknik nad tablicą (jest nowe zadanie, którego jeszcze nie otwarto)
+    setMark(on) { this.mark = !!on; this._markTick(0); },
+    _markTick(delta) {
+        if (!this.mesh) return;
+        if (this.mark) {
+            if (!this._sprite) {
+                const c = document.createElement('canvas'); c.width = 64; c.height = 96;
+                const g = c.getContext('2d'); g.font = 'bold 84px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.lineWidth = 9; g.strokeStyle = '#5a3d00'; g.strokeText('!', 32, 50); g.fillStyle = '#ffd23a'; g.fillText('!', 32, 50);
+                const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
+                s.scale.set(0.9, 1.35, 1); this.mesh.add(s); this._sprite = s; this._mt = 0;
+            }
+            this._sprite.visible = true; this._mt += delta;
+            this._sprite.position.set(0, 4.2 + Math.sin(this._mt * 3) * 0.12, 0.1);
+        } else if (this._sprite) this._sprite.visible = false;
+    },
+
     // Kolizja: słupy i deska tablicy to odcinek (poziomy, wzdłuż osi x) o grubości 0,25 m; postać (promień pr) nie wchodzi w tablicę
     collide(pos, pr) {
         if (!this.placed || !this.pos) return false;
@@ -104,7 +121,7 @@ const NoticeBoard = {
     // ready(x,z) -> czy chunk w tym punkcie ma już siatkę; hf = wysokość terenu; player = playerGroup; cam = kontroler kamery
     update(delta, scene, ready, hf, player, cam) {
         const H = this.hub; if (!H) return;
-        if (this.placed) { return; }
+        if (this.placed) { this._markTick(delta); return; }
         this._wait -= delta; if (this._wait > 0) return; this._wait = 0.5;
         for (const [dx, dz] of [[0, 0], [16, 0], [-16, 0], [0, 16], [0, -16], [16, 16], [-16, -16], [16, -16], [-16, 16]]) if (!ready(H.x + dx, H.z + dz)) return;
         let bx = H.x, bz = H.z, ok = false;
@@ -120,7 +137,7 @@ const NoticeBoard = {
         m.position.set(bx, hf(bx, bz), bz);
         m.rotation.y = 0;            // przód tablicy patrzy na +z (gracz stoi od południa)
         if (!m.parent) scene.add(m);
-        this.placed = true; this.pos = { x: bx, z: bz };
+        this.placed = true; this.pos = { x: bx, z: bz }; this._markTick(0);
         // gracz: 3,2 m przed tablicą, twarzą do niej (tylko jeśli jeszcze stoi w miejscu startu)
         const d = Math.hypot(player.position.x - H.x, player.position.z - H.z);
         if (d < 6) {

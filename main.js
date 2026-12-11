@@ -486,6 +486,11 @@ function animate() {
     Buildings.resolveCollision(playerGroup.position, Mount.active ? 0.9 : null, !Mount.active);   // ściany budynków też (gracz może wejść drzwiami)
     NoticeBoard.collide(playerGroup.position, Mount.active ? 0.9 : null);                       // tablica ogłoszeń jest twarda
     NoticeBoard.update(delta, scene, chunkReadyAt, getTerrainHeight, playerGroup, cameraController);
+    if (TravelScreen.active && !Menu.isOpen) {       // po szybkiej podróży: ekran znika, gdy okolica postaci jest już załadowana
+        const p = playerGroup.position;
+        if ([[0, 0], [16, 0], [-16, 0], [0, 16], [0, -16]].every(([dx, dz]) => chunkReadyAt(p.x + dx, p.z + dz))) TravelScreen.finish();
+        else TravelScreen.setText('Ładuję okolicę…');
+    }
     Places.tick(playerGroup.position.x, playerGroup.position.z, delta);   // nazwy i herby miejscowości (lokalnie)
     Buildings.cutRadius = camera.position.distanceTo(playerGroup.position) + Buildings.config.cutMargin;   // cięcie tylko w zasięgu kamery
     Buildings.update(delta, playerGroup.position, scene);          // drzwi otwierają się same
@@ -551,6 +556,7 @@ let startHub = null;
 // Szybka podróż (tablica ogłoszeń): przed przeładowaniem zapisany cel; ważny 15 minut, zużywany od razu (bez pętli przeładowań)
 let travel = null;
 try { const t = JSON.parse(localStorage.getItem('woa_travel') || 'null'); localStorage.removeItem('woa_travel'); if (t && Number.isFinite(t.lat) && Number.isFinite(t.lon) && Date.now() - t.t < 15 * 60000) travel = t; } catch (e) { }
+if (travel) TravelScreen.show(travel.name, travel.lk);     // animacja jazdy na kapibarze przykrywa menu, dopóki nowe miejsce się nie wczyta
 (travel ? Promise.resolve({ lat: travel.lat, lon: travel.lon, accuracy: 0, source: 'travel', note: travel.name, face: travel.face }) : geoService.locate()).then((loc) => {
     if (loc.source === 'travel') { Menu.setReady(false, 'Pobieranie mapy...'); return startWorld(loc); }
     Menu.setReady(false, 'Szukanie najbliższej miejscowości...');
@@ -568,5 +574,6 @@ try { const t = JSON.parse(localStorage.getItem('woa_travel') || 'null'); localS
     initGame();
     playerGroup.visible = false;      // w menu widać tylko krążący świat i postać z podglądu menu
     Menu.setReady(true);
+    setTimeout(() => Quests.start(), 3000);                       // zadanie z tablicy szukane w tle (cmentarz z Europy), dopiero gotowe pojawia się na tablicy
     if (travel && travel.charId) Menu.autoPlay(travel.charId);      // po szybkiej podróży postać wchodzi do gry sama (jeśli się da; inaczej wystarczy stuknąć "Graj")
 });
