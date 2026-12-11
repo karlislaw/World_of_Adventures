@@ -57,6 +57,16 @@ const Menu = {
         this._paintStatus();
     },
 
+    // Po szybkiej podróży (przeładowanie gry): sam wchodzi postacią do gry, gdy lista postaci i świat są gotowe (do ok. 60 s)
+    autoPlay(charId) {
+        let n = 0;
+        const t = setInterval(() => {
+            if (++n > 150 || !this.isOpen) { clearInterval(t); return; }
+            const c = this._chars().find(x => x.id === charId && !x.deleteAt);
+            if (this._ready && c) { clearInterval(t); this._play(c); }
+        }, 400);
+    },
+
     // komunikat u dołu ekranu (błąd, postęp)
     setStatus(text, isError) { this._msg = text || ''; this._msgErr = !!isError; this._paintStatus(); },
     _paintStatus() {

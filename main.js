@@ -64,6 +64,7 @@ let biomePending = false;
 function gpsText() {
     const i = spawn.info;
     if (!i) return 'GPS: ...';
+    if (i.source === 'travel') return `Szybka podróż: przed wejściem na ${i.note}`;
     if (i.source === 'hub') return `Start: tablica w miejscowości ${i.note} (GPS tylko do wyboru miejscowości)`;
     if (i.source === 'gps') return `GPS: start ${i.lat.toFixed(5)}, ${i.lon.toFixed(5)} (±${Math.round(i.accuracy)} m)`;
     return `GPS: ${i.source === 'saved' ? 'ostatnia znana pozycja' : 'pozycja domyślna'} (${i.note})`;
@@ -268,6 +269,11 @@ function initGame() {
     cameraController = new OrbitCameraController(camera, playerGroup.position, renderer.domElement, getTerrainHeight);
     playerController = new PlayerController(playerGroup, cameraController, renderer.domElement);
     Mount.init(avatar, playerGroup, playerController, cameraController);   // wierzchowiec: przycisk, siodło, jazda (mount.js)
+    NoticeBoard.bindTap(renderer.domElement, camera, playerGroup);           // stuknięcie w tablicę ogłoszeń otwiera zadania (board.js, quests.js)
+    if (spawn.info && spawn.info.face) {       // po szybkiej podróży: postać patrzy na cmentarz, kamera za jej plecami
+        const ll = spawn.info.face, f = geoService.latlonToM(ll.lat, ll.lon), r = Math.atan2(f.x - spawn.x, f.z - spawn.z);
+        playerGroup.rotation.y = r; cameraController.azimuth = r + Math.PI;
+    }
 
     animate();
 }
@@ -478,6 +484,7 @@ function animate() {
     playerController.update(delta, playerHeight);
     Plants.resolveCollision(playerGroup.position, Mount.active ? 0.8 : null);   // pnie drzew i krzaki są twarde (wierzchowiec jest szerszy)
     Buildings.resolveCollision(playerGroup.position, Mount.active ? 0.9 : null, !Mount.active);   // ściany budynków też (gracz może wejść drzwiami)
+    NoticeBoard.collide(playerGroup.position, Mount.active ? 0.9 : null);                       // tablica ogłoszeń jest twarda
     NoticeBoard.update(delta, scene, chunkReadyAt, getTerrainHeight, playerGroup, cameraController);
     Places.tick(playerGroup.position.x, playerGroup.position.z, delta);   // nazwy i herby miejscowości (lokalnie)
     Buildings.cutRadius = camera.position.distanceTo(playerGroup.position) + Buildings.config.cutMargin;   // cięcie tylko w zasięgu kamery
@@ -541,7 +548,11 @@ Menu.init(() => {
 debugEl.innerText = "Ustalanie pozycji GPS...";
 Menu.setReady(false, 'Ustalanie pozycji GPS...');
 let startHub = null;
-geoService.locate().then((loc) => {
+// Szybka podróż (tablica ogłoszeń): przed przeładowaniem zapisany cel; ważny 15 minut, zużywany od razu (bez pętli przeładowań)
+let travel = null;
+try { const t = JSON.parse(localStorage.getItem('woa_travel') || 'null'); localStorage.removeItem('woa_travel'); if (t && Number.isFinite(t.lat) && Number.isFinite(t.lon) && Date.now() - t.t < 15 * 60000) travel = t; } catch (e) { }
+(travel ? Promise.resolve({ lat: travel.lat, lon: travel.lon, accuracy: 0, source: 'travel', note: travel.name, face: travel.face }) : geoService.locate()).then((loc) => {
+    if (loc.source === 'travel') { Menu.setReady(false, 'Pobieranie mapy...'); return startWorld(loc); }
     Menu.setReady(false, 'Szukanie najbliższej miejscowości...');
     debugEl.innerText = "Szukanie najbliższej miejscowości...";
     // start w najbliższej miejscowości (przy tablicy ogłoszeń); GPS służy tylko do jej wybrania. Bez wyniku: start w pozycji GPS.
@@ -557,4 +568,5 @@ geoService.locate().then((loc) => {
     initGame();
     playerGroup.visible = false;      // w menu widać tylko krążący świat i postać z podglądu menu
     Menu.setReady(true);
+    if (travel && travel.charId) Menu.autoPlay(travel.charId);      // po szybkiej podróży postać wchodzi do gry sama (jeśli się da; inaczej wystarczy stuknąć "Graj")
 });

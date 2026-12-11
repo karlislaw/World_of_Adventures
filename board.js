@@ -48,6 +48,8 @@ const NoticeBoard = {
         const notes = [[-0.85, 1.85, 0.5, 0.65, 0.04], [-0.1, 1.7, 0.6, 0.8, -0.03], [0.7, 1.9, 0.55, 0.6, 0.05], [0.55, 1.35, 0.5, 0.45, -0.04], [-0.8, 1.25, 0.4, 0.4, 0.03]];
         for (const [x, y, w, h, r] of notes) { const p = box(w, h, 0.02, paper, x, y, 0.07); p.rotation.z = r; }   // kartki
         g.traverse(o => { if (o.isMesh) o.castShadow = false; });
+        const hit = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.6, 1.8), new THREE.MeshBasicMaterial({ visible: false }));   // niewidzialny, hojny obszar do stuknięcia palcem
+        hit.position.set(0, 1.7, 0.2); g.add(hit);
         return g;
     },
 
@@ -61,6 +63,41 @@ const NoticeBoard = {
         for (const [dx, dz] of [[1.8, 0], [-1.8, 0], [0, 1.8], [0, -1.8]]) if (Math.abs(hf(x + dx, z + dz) - h0) > 0.6) return false;
         const t = { x, z }; if (typeof Plants !== 'undefined' && Plants.resolveCollision(t, 1.6)) return false;
         return true;
+    },
+
+    // Kolizja: słupy i deska tablicy to odcinek (poziomy, wzdłuż osi x) o grubości 0,25 m; postać (promień pr) nie wchodzi w tablicę
+    collide(pos, pr) {
+        if (!this.placed || !this.pos) return false;
+        const R = 0.25 + (pr == null ? 0.4 : pr), ax = this.pos.x - 1.3, bx = this.pos.x + 1.3;
+        const qx = Math.max(ax, Math.min(bx, pos.x)), qz = this.pos.z, dx = pos.x - qx, dz = pos.z - qz, d2 = dx * dx + dz * dz;
+        if (d2 >= R * R) return false;
+        const d = Math.sqrt(d2);
+        if (d < 1e-4) { pos.z += R; return true; }
+        pos.x = qx + dx / d * R; pos.z = qz + dz / d * R;
+        return true;
+    },
+
+    // Stuknięcie palcem w tablicę otwiera okno zadań (krótki dotyk bez przeciągania; dalej niż 10 m: podpowiedź)
+    bindTap(dom, camera, player) {
+        let d = null;
+        dom.addEventListener('pointerdown', (ev) => { d = d ? null : { x: ev.clientX, y: ev.clientY, t: performance.now(), id: ev.pointerId }; });   // drugi palec (szczypanie) anuluje
+        dom.addEventListener('pointermove', (ev) => { if (d && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 14) d = null; });
+        dom.addEventListener('pointercancel', () => { d = null; });
+        dom.addEventListener('pointerup', (ev) => {
+            if (!d || ev.pointerId !== d.id) { d = null; return; }
+            const ok = performance.now() - d.t < 450; d = null;
+            if (ok) this._tap(ev, dom, camera, player);
+        });
+    },
+    _tap(ev, dom, camera, player) {
+        if (!this.mesh || !this.placed || (typeof Menu !== 'undefined' && Menu.isOpen)) return;
+        const r = dom.getBoundingClientRect(), ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+        const rc = this._rc || (this._rc = new THREE.Raycaster());
+        rc.setFromCamera(ndc, camera);
+        if (!rc.intersectObject(this.mesh, true).length) return;
+        const dx = player.position.x - this.pos.x, dz = player.position.z - this.pos.z;
+        if (Math.hypot(dx, dz) > 10) { if (typeof Inventory !== 'undefined') Inventory.toast('Podejdź bliżej tablicy ogłoszeń'); return; }
+        if (typeof Quests !== 'undefined') Quests.open();
     },
 
     // co klatkę: gdy chunki wokół miejscowości są gotowe, ustaw tablicę i gracza (tylko jeśli jeszcze nie ruszył)
