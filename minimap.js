@@ -164,7 +164,7 @@ const MapWin = {
         // podgląd stref (tylko podgląd - gra ich jeszcze nie egzekwuje): półprzezroczysta nakładka niebieska / żółta / czerwona
         if (this._zones && typeof Places !== 'undefined') {
             const Z = Places.ZONE, maxR = 5000 * 1.0, list = [];
-            for (const p of Places._all.values()) { const R = Z.R[p.kind]; if (R && p.x > vx0 - R && p.x < vx1 + R && p.z > vz0 - R && p.z < vz1 + R) list.push(p); }
+            for (const p of Places.hubs()) { const R = Z.R[p.kind]; if (R && p.x > vx0 - R && p.x < vx1 + R && p.z > vz0 - R && p.z < vz1 + R) list.push(p); }
             const cell = 10, cols = ['rgba(59,130,246,.34)', 'rgba(250,204,21,.38)', 'rgba(220,38,38,.38)'];
             for (let py = 0; py < H; py += cell) for (let pxx = 0; pxx < W; pxx += cell) {
                 const wx = cx + (pxx + cell / 2 - W / 2) / s, wz = cz + (py + cell / 2 - H / 2) / s;
@@ -209,7 +209,7 @@ const MapWin = {
                 this._terrKey = key; this._terrIm = im;
                 const c = bar.querySelector('canvas'), cg = c.getContext('2d'); cg.clearRect(0, 0, c.width, c.height);
                 if (im) { const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = Math.min(c.width / iw, c.height / ih); try { cg.drawImage(im, (c.width - iw * k) / 2, (c.height - ih * k) / 2, iw * k, ih * k); } catch (e) { } }
-                bar.querySelector('span').textContent = (p ? 'Teren ' + Places.KIND[p.kind].of + ' ' + p.name : 'Tereny niczyje') + (zn ? ' · strefa ' + Places.ZONE.names[zn.z] : '');
+                bar.querySelector('span').textContent = (p ? 'Teren ' + Places.KIND[p.kind].of + ' ' + (p.name || '(bez nazwy)') : 'Tereny niczyje') + (zn ? ' · strefa ' + Places.ZONE.names[zn.z] : '');
                 c.style.display = im ? '' : 'none';
             }
         }
@@ -218,7 +218,7 @@ const MapWin = {
         const nice = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]; let m = nice[0];
         for (const n of nice) { if (n * s <= 110) m = n; }
         const note = this._el.querySelector('.mw-note');
-        note.textContent = '▬ ' + (m >= 1000 ? m / 1000 + ' km' : m + ' m') + ((this._panX || this._panZ) ? '  (przesunięto: ◎ wraca)' : '');
+        note.textContent = '▬ ' + (m >= 1000 ? m / 1000 + ' km' : m + ' m') + ((this._panX || this._panZ) ? '  (przesunięto: ◎ wraca)' : '') + (this._zones && typeof Places !== 'undefined' ? '  · miejscowości: ' + Places._all.size + ' (+' + Places._imp.length + ' bez nazwy)' : '');
     },
 
     _line(g, pts, w, X, Z, vx0, vx1, vz0, vz1) {

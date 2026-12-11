@@ -60,23 +60,33 @@ const Menu = {
     // Po szybkiej podróży (przeładowanie gry): bez klikania w menu wchodzi postacią do gry, gdy konto jest zalogowane, a świat gotowy.
     // Przy niepowodzeniu (do 2 min) chowa ekran podróży, żeby można było wejść ręcznie.
     async autoPlay(charId) {
-        const sleep = (ms) => new Promise(r => setTimeout(r, ms)), t0 = Date.now();
-        const fail = () => { if (typeof TravelScreen !== 'undefined') TravelScreen.finish(true); };
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms)), t0 = Date.now(), say = (t) => { if (typeof TravelScreen !== 'undefined') TravelScreen.setText(t); };
+        const fail = (why) => { console.warn('[autoPlay]', why); if (typeof TravelScreen !== 'undefined') TravelScreen.finish(true); };
+        let last = ''; try { last = localStorage.getItem('woa_lastchar') || ''; } catch (e) { }
         try {
+            say('Logowanie…');
             while (Date.now() - t0 < 120000 && this.isOpen) {
                 if (typeof Auth !== 'undefined' && Auth.isLoggedIn && typeof Multiplayer !== 'undefined' && Multiplayer.serverUrl()) {
+                    say('Łączę z serwerem…');
                     await Multiplayer.ensureConnected();
+                    say('Pobieram postacie…');
                     await Multiplayer.listChars();
-                    const c = this._chars().find(x => x.id === charId && !x.deleteAt);
-                    if (!c) break;
+                    const list = this._chars().filter(x => !x.deleteAt);
+                    const c = list.find(x => x.id === charId) || list.find(x => x.id === last) || (list.length === 1 ? list[0] : null);
+                    if (!c) return fail('nie znaleziono postaci ' + charId + ' wśród ' + list.length);
+                    say('Czekam na świat…');
                     while (!this._ready && Date.now() - t0 < 120000) await sleep(300);
-                    if (this.isOpen) { if (typeof TravelScreen !== 'undefined') TravelScreen.setText('Wchodzę do gry…'); this._play(c); }
+                    if (!this.isOpen) return;
+                    say('Wchodzę do gry…');
+                    await Multiplayer.playChar(c.id);
+                    this.setStatus('');
+                    this._startGame();
                     return;
                 }
                 await sleep(400);
             }
-        } catch (e) { /* zostaje ręczne wejście */ }
-        fail();
+            fail('limit czasu (zalogowany: ' + !!(typeof Auth !== 'undefined' && Auth.isLoggedIn) + ')');
+        } catch (e) { fail((e && e.message) || e); }
     },
 
     // komunikat u dołu ekranu (błąd, postęp)
@@ -222,6 +232,7 @@ const Menu = {
     },
 
     _play(c) {
+        try { localStorage.setItem('woa_lastchar', c.id); } catch (e) { }
         this.setStatus('Wchodzę do gry…');
         Multiplayer.playChar(c.id).then(() => {
             this.setStatus('');

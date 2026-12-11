@@ -26,9 +26,56 @@ const Places = {
 
     init(geo) { this._geo = geo; },
 
+    // ---------- miejscowości bez punktu w OSM ----------
+    // Skupiska terenów zabudowy (landuse=residential = biom 'urban') bez żadnej miejscowości z OSM w pobliżu stają się
+    // miejscowościami bez nazwy: osada (>= 3 ha), wieś (>= 30 ha), miasteczko (>= 3 km2). Środek = środek ciężkości skupiska.
+    _urban: [], _urbanKeys: new Set(), _imp: [], _hubs: null, _impDirty: false, _impT: 0,
+    addAreas(areas) {
+        for (const a of areas || []) {
+            if (a.kind !== 'urban' || !a.rings || !a.rings.length) continue;
+            const r = a.rings[0]; let A = 0, cx = 0, cz = 0;
+            for (let i = 0, n = r.length / 2, j = n - 1; i < n; j = i++) { const f = r[2 * j] * r[2 * i + 1] - r[2 * i] * r[2 * j + 1]; A += f; cx += (r[2 * j] + r[2 * i]) * f; cz += (r[2 * j + 1] + r[2 * i + 1]) * f; }
+            A /= 2; if (Math.abs(A) < 500) continue;
+            cx = cx / (6 * A); cz = cz / (6 * A); A = Math.abs(A);
+            if (!isFinite(cx) || !isFinite(cz)) { cx = (a.bbox[0] + a.bbox[2]) / 2; cz = (a.bbox[1] + a.bbox[3]) / 2; }
+            const key = Math.round(cx / 3) + ',' + Math.round(cz / 3) + ',' + Math.round(A / 50);
+            if (this._urbanKeys.has(key)) continue;
+            this._urbanKeys.add(key); this._urban.push({ cx, cz, A, bb: a.bbox });
+            this._impDirty = true;
+        }
+    },
+    _rebuildImplicit() {
+        this._impDirty = false;
+        const U = this._urban, n = U.length, par = new Int32Array(n).map((_, i) => i), GAP = 120;
+        const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+            const a = U[i].bb, b = U[j].bb;
+            if (a[2] + GAP < b[0] || b[2] + GAP < a[0] || a[3] + GAP < b[1] || b[3] + GAP < a[1]) continue;
+            const x = find(i), y = find(j); if (x !== y) par[x] = y;
+        }
+        const cl = new Map();
+        for (let i = 0; i < n; i++) { const r = find(i); let c = cl.get(r); if (!c) { c = { A: 0, sx: 0, sz: 0, bb: [1e12, 1e12, -1e12, -1e12] }; cl.set(r, c); } const u = U[i]; c.A += u.A; c.sx += u.cx * u.A; c.sz += u.cz * u.A; c.bb[0] = Math.min(c.bb[0], u.bb[0]); c.bb[1] = Math.min(c.bb[1], u.bb[1]); c.bb[2] = Math.max(c.bb[2], u.bb[2]); c.bb[3] = Math.max(c.bb[3], u.bb[3]); }
+        const real = [...this._all.values()].filter(p => this.ZONE.R[p.kind]);
+        const out = []; let k = 0;
+        for (const c of cl.values()) {
+            if (c.A < 3e4) continue;
+            const x = c.sx / c.A, z = c.sz / c.A;
+            // jest już prawdziwa miejscowość: w obrysie skupiska (z zapasem 400 m) albo blisko środka
+            if (real.some(p => (p.x > c.bb[0] - 400 && p.x < c.bb[2] + 400 && p.z > c.bb[1] - 400 && p.z < c.bb[3] + 400) || Math.hypot(p.x - x, p.z - z) < 700)) continue;
+            out.push({ id: 'i' + (k++) + ':' + Math.round(x / 10) + ',' + Math.round(z / 10), name: '', kind: c.A >= 3e6 ? 'town' : c.A >= 3e5 ? 'village' : 'hamlet', x, z, wd: null, imp: true });
+        }
+        this._imp = out; this._hubs = null;
+    },
+    // wszystkie miejscowości z tablicą: prawdziwe z OSM + bez nazwy (z terenów zabudowy)
+    hubs() {
+        if (this._hubs) return this._hubs;
+        return (this._hubs = [...this._all.values(), ...this._imp]);
+    },
+
     // ---------- dane ----------
     // co klatkę z pozycją gracza (metry świata); delta w sekundach
     tick(x, z, delta) {
+        if (this._impDirty && performance.now() > this._impT) { this._impT = performance.now() + 2500; try { this._rebuildImplicit(); } catch (e) { console.warn('[Places]', e); } }
         this._t -= delta; if (this._t > 0 || !this._geo) return;
         this._t = 1;
         const ll = this._geo.mToLatLon(x, z), n = Math.pow(2, this.TILE_ZOOM);
@@ -50,6 +97,7 @@ const Places = {
             const t = el.tags || {};
             if (el.type !== 'node' || !t.name || !this.KIND[t.place] || this._all.has(el.id)) continue;
             const m = this._geo.latlonToM(el.lat, el.lon);
+            this._hubs = null; this._impDirty = true;
             this._all.set(el.id, { id: el.id, name: String(t.name).slice(0, 40), kind: t.place, x: m.x, z: m.z, wd: /^Q\d+$/.test(t.wikidata || '') ? t.wikidata : null });
         }
     },
@@ -65,7 +113,7 @@ const Places = {
     // Uproszczenie: terytorium to koło (bez granic administracyjnych) - granice gmin można dodać później pod wojny miast.
     current(x, z) {
         let best = null, bs = 1;
-        for (const p of this._all.values()) {
+        for (const p of this.hubs()) {
             const r = this.KIND[p.kind].r; if (!r) continue;
             const dx = x - p.x, dz = z - p.z, sc = Math.sqrt(dx * dx + dz * dz) / r;
             if (sc < bs) { bs = sc; best = p; }
@@ -75,7 +123,7 @@ const Places = {
     // Strefa w punkcie: { z: 0 niebieska | 1 żółta | 2 czerwona, t, hub }. Najbliższa miejscowość liczona względem jej wielkości (granice stref między miastami wychodzą naturalnie).
     zoneAt(x, z, list) {
         const Z = this.ZONE; let best = null, bt = 1e9;
-        for (const p of list || this._all.values()) {
+        for (const p of list || this.hubs()) {
             const R = Z.R[p.kind]; if (!R) continue;
             const dx = x - p.x, dz = z - p.z, t = Math.sqrt(dx * dx + dz * dz) / R;
             if (t < bt) { bt = t; best = p; }
@@ -99,6 +147,7 @@ const Places = {
     // ---------- herb ----------
     // Zwraca obrazek do ctx.drawImage (canvas lub img); od razu wygenerowany, prawdziwy podmienia się, gdy się pobierze.
     herb(p) {
+        if (p.imp) return null;                      // miejscowość bez nazwy: bez herbu
         let h = this._herbs.get(p.id);
         if (!h) {
             h = { img: this.drawHerb(p.name, p.kind), real: false };

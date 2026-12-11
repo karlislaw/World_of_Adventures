@@ -191,6 +191,7 @@ const Multiplayer = {
     _onProfile(p) {
         if (!p || typeof p.id !== 'string') return;
         this.charId = p.id; this.nick = p.nick || ''; this.playing = true; this._sendT = 1;
+        try { localStorage.setItem('woa_lastchar', p.id); } catch (e) { }       // do automatycznego wejścia po szybkiej podróży
         if (typeof Inventory !== 'undefined') Inventory.setCharacter(p.id);
         if (Array.isArray(p.look) && typeof Appearance !== 'undefined') Appearance.setFromServer(p.look);
         this._rpcDone('char_play', p);

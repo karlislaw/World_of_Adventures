@@ -166,6 +166,7 @@ function sendOsm(elements) {
     console.log(`[Main] OSM: ${parsed.roads.length} dróg, ${parsed.buildings.length} budynków, ` +
         `${parsed.waterways.length} cieków, ${parsed.areas.length} obszarów (woda/las).`);
     MapWin.addOsm(parsed);             // minimap.js: ta sama geometria rysowana na mapie
+    Places.addAreas(parsed.areas);     // tereny zabudowy bez punktu miejscowości w OSM też dostają tablicę i strefy (places.js)
     worker.postMessage({
         type: 'ADD_OSM',
         roads: parsed.roads, buildings: parsed.buildings,
@@ -190,7 +191,7 @@ function loadOverview() {
         if (st === 'loading' || st === 'ok' || (typeof st === 'number' && performance.now() < st)) continue;
         overview.set(key, 'loading');
         geoService.fetchOverviewForTile(tx, ty, OVERVIEW_ZOOM).then(el => {
-            MapWin.addOsm(overviewParser.parse(el), true);
+            { const op = overviewParser.parse(el); MapWin.addOsm(op, true); Places.addAreas(op && op.areas); }
             overview.set(key, 'ok');
         }).catch(() => overview.set(key, performance.now() + 60000));
     }

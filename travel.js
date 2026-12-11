@@ -12,7 +12,8 @@ const TravelScreen = {
         this.active = true; this._t0 = performance.now();
         const css = document.createElement('style');
         css.textContent = `
-            #travel-screen { position: fixed; inset: 0; z-index: 100; background: radial-gradient(ellipse at 50% 60%, #2b3a55 0%, #121a2b 70%, #0a0f1a 100%); color: #fff; font-family: sans-serif; transition: opacity .6s; }
+            body.travel-on #main-menu-overlay { display: none !important; }
+            #travel-screen { position: fixed; inset: 0; z-index: 5000; background: radial-gradient(ellipse at 50% 60%, #2b3a55 0%, #121a2b 70%, #0a0f1a 100%); color: #fff; font-family: sans-serif; transition: opacity .6s; }
             #travel-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
             #travel-screen .ts-t { position: absolute; left: 0; right: 0; top: 11%; text-align: center; font-size: 26px; font-weight: bold; text-shadow: 0 2px 6px #000; }
             #travel-screen .ts-s { position: absolute; left: 12px; right: 12px; bottom: 14%; text-align: center; font-size: 16px; color: #cdd6e6; text-shadow: 0 1px 4px #000; }
@@ -20,7 +21,7 @@ const TravelScreen = {
         document.head.appendChild(css); this._css = css;
         const el = document.createElement('div'); el.id = 'travel-screen';
         el.innerHTML = '<canvas></canvas><div class="ts-t">Szybka podróż</div><div class="ts-s"></div>';
-        document.body.appendChild(el); this._el = el;
+        document.body.appendChild(el); this._el = el; document.body.classList.add('travel-on');
         this.setText(name ? 'Cel: ' + name : '');
         try { this._three(lk); } catch (e) { console.warn('[Travel]', e); }
         this._guard = setTimeout(() => this.finish(true), this.MAX_MS);
@@ -76,6 +77,7 @@ const TravelScreen = {
             setTimeout(() => {
                 this.active = false; cancelAnimationFrame(this._raf);
                 try { if (this._rig) this._rig.dispose(); if (this._r) this._r.dispose(); } catch (e) { }
+                document.body.classList.remove('travel-on');
                 if (this._el) this._el.remove(); if (this._css) this._css.remove();
                 this._el = this._css = this._r = null;
             }, 650);
