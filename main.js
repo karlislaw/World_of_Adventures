@@ -64,6 +64,7 @@ let biomePending = false;
 function gpsText() {
     const i = spawn.info;
     if (!i) return 'GPS: ...';
+    if (i.source === 'hub') return `Start: tablica w miejscowości ${i.note} (GPS tylko do wyboru miejscowości)`;
     if (i.source === 'gps') return `GPS: start ${i.lat.toFixed(5)}, ${i.lon.toFixed(5)} (±${Math.round(i.accuracy)} m)`;
     return `GPS: ${i.source === 'saved' ? 'ostatnia znana pozycja' : 'pozycja domyślna'} (${i.note})`;
 }
@@ -385,6 +386,9 @@ function removeChunk(key) {
     loadedChunks.delete(key);
 }
 
+// czy chunk w danym punkcie świata ma już siatkę (teren, budynki, rośliny)
+function chunkReadyAt(x, z) { const st = loadedChunks.get(`${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`); return !!(st && st.group); }
+
 function createChunkMesh(cx, cz, req, data) {
     inflight = Math.max(0, inflight - 1);
     const key = `${cx},${cz}`;
@@ -453,6 +457,7 @@ function animate() {
 
         chunkTimer += delta;
         if (chunkTimer > 0.25) { chunkTimer = 0; updateChunks(); }
+        NoticeBoard.update(delta, scene, chunkReadyAt, getTerrainHeight, playerGroup, cameraController);
 
         const t = clock.elapsedTime * MENU_CAM.speed;
         const px = playerGroup.position.x, pz = playerGroup.position.z;
@@ -473,6 +478,7 @@ function animate() {
     playerController.update(delta, playerHeight);
     Plants.resolveCollision(playerGroup.position, Mount.active ? 0.8 : null);   // pnie drzew i krzaki są twarde (wierzchowiec jest szerszy)
     Buildings.resolveCollision(playerGroup.position, Mount.active ? 0.9 : null, !Mount.active);   // ściany budynków też (gracz może wejść drzwiami)
+    NoticeBoard.update(delta, scene, chunkReadyAt, getTerrainHeight, playerGroup, cameraController);
     Places.tick(playerGroup.position.x, playerGroup.position.z, delta);   // nazwy i herby miejscowości (lokalnie)
     Buildings.cutRadius = camera.position.distanceTo(playerGroup.position) + Buildings.config.cutMargin;   // cięcie tylko w zasięgu kamery
     Buildings.update(delta, playerGroup.position, scene);          // drzwi otwierają się same
@@ -534,11 +540,20 @@ Menu.init(() => {
 });
 debugEl.innerText = "Ustalanie pozycji GPS...";
 Menu.setReady(false, 'Ustalanie pozycji GPS...');
+let startHub = null;
 geoService.locate().then((loc) => {
-    Menu.setReady(false, 'Pobieranie mapy...');
-    debugEl.innerText = "Pobieranie mapy terenu i danych OSM...";
-    return startWorld(loc);
+    Menu.setReady(false, 'Szukanie najbliższej miejscowości...');
+    debugEl.innerText = "Szukanie najbliższej miejscowości...";
+    // start w najbliższej miejscowości (przy tablicy ogłoszeń); GPS służy tylko do jej wybrania. Bez wyniku: start w pozycji GPS.
+    return NoticeBoard.pick(geoService, loc.lat, loc.lon).catch(() => null).then((hub) => {
+        Menu.setReady(false, 'Pobieranie mapy...');
+        debugEl.innerText = "Pobieranie mapy terenu i danych OSM...";
+        if (!hub) return startWorld(loc);
+        startHub = hub;
+        return startWorld({ lat: hub.lat, lon: hub.lon, accuracy: 0, source: 'hub', note: hub.name, gps: loc });
+    });
 }).then(() => {
+    if (startHub) NoticeBoard.setHub(startHub, spawn.x, spawn.z);
     initGame();
     playerGroup.visible = false;      // w menu widać tylko krążący świat i postać z podglądu menu
     Menu.setReady(true);
