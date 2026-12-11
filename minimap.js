@@ -42,6 +42,8 @@ const MapWin = {
             #map-win.open { display: flex; }
             #map-win .mw-card { width: min(96vw, 640px); height: min(88vh, 640px); box-sizing: border-box; display: flex; flex-direction: column; border-radius: 12px; background: rgba(20,28,34,.96); border: 2px solid rgba(255,255,255,.3); }
             #map-win .mw-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; font-weight: bold; border-bottom: 1px solid rgba(255,255,255,.2); }
+            #map-win .mw-zl { display: flex; align-items: center; gap: 6px; font-weight: normal; font-size: 14px; margin-left: auto; margin-right: 10px; cursor: pointer; }
+            #map-win .mw-zl input { width: 20px; height: 20px; margin: 0; accent-color: #4ade80; }
             #map-win .mw-x { width: 36px; height: 36px; font-size: 22px; border-radius: 8px; border: 2px solid rgba(255,255,255,.35); background: transparent; color: #fff; cursor: pointer; }
             #map-win .mw-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 0 0 10px 10px; }
             #map-win canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
@@ -56,11 +58,15 @@ const MapWin = {
         document.head.appendChild(css);
         const e = document.createElement('div');
         e.id = 'map-win';
-        e.innerHTML = '<div class="mw-card"><div class="mw-head"><span>Mapa</span><button class="mw-x" aria-label="Zamknij">×</button></div>' +
+        e.innerHTML = '<div class="mw-card"><div class="mw-head"><span>Mapa</span><label class="mw-zl"><input type="checkbox" class="mw-zc"> Podgląd stref</label><button class="mw-x" aria-label="Zamknij">×</button></div>' +
             '<div class="mw-view"><canvas></canvas><div class="mw-n">N</div><div class="mw-note"></div>' +
             '<div class="mw-terr"><canvas width="44" height="52"></canvas><span></span></div>' +
             '<div class="mw-tools"><button data-a="in" aria-label="Przybliż">+</button><button data-a="out" aria-label="Oddal">−</button><button data-a="c" aria-label="Na środek">◎</button></div></div></div>';
         document.body.appendChild(e);
+        const zc = e.querySelector('.mw-zc');
+        try { zc.checked = localStorage.getItem('woa_zone_preview') === '1'; } catch (err) { }
+        zc.addEventListener('change', () => { this._zones = zc.checked; try { localStorage.setItem('woa_zone_preview', zc.checked ? '1' : '0'); } catch (err) { } this._draw(); });
+        this._zones = zc.checked;
         e.addEventListener('click', (ev) => { if (ev.target === e) this.close(); });
         e.querySelector('.mw-x').addEventListener('click', () => this.close());
         e.querySelector('.mw-tools').addEventListener('click', (ev) => {
@@ -155,6 +161,17 @@ const MapWin = {
             g.closePath(); g.fill(); g.stroke();
         }
 
+        // podgląd stref (tylko podgląd - gra ich jeszcze nie egzekwuje): półprzezroczysta nakładka niebieska / żółta / czerwona
+        if (this._zones && typeof Places !== 'undefined') {
+            const Z = Places.ZONE, maxR = 5000 * 1.0, list = [];
+            for (const p of Places._all.values()) { const R = Z.R[p.kind]; if (R && p.x > vx0 - R && p.x < vx1 + R && p.z > vz0 - R && p.z < vz1 + R) list.push(p); }
+            const cell = 10, cols = ['rgba(59,130,246,.34)', 'rgba(250,204,21,.38)', 'rgba(220,38,38,.38)'];
+            for (let py = 0; py < H; py += cell) for (let pxx = 0; pxx < W; pxx += cell) {
+                const wx = cx + (pxx + cell / 2 - W / 2) / s, wz = cz + (py + cell / 2 - H / 2) / s;
+                g.fillStyle = cols[Places.zoneAt(wx, wz, list).z]; g.fillRect(pxx, py, cell, cell);
+            }
+        }
+
         // miejscowości: nazwa (prawdziwa z OSM), a przy odwiedzonych także herb
         if (typeof Places !== 'undefined') {
             g.textAlign = 'center'; g.lineJoin = 'round';
@@ -187,12 +204,12 @@ const MapWin = {
         // pasek terenu: "Teren miasta X" + herb (według pozycji gracza, nie przesunięcia mapy)
         if (typeof Places !== 'undefined') {
             const bar = this._el.querySelector('.mw-terr'), p = Places.current(this._px, this._pz), im = p ? Places.herb(p) : null;
-            const key = p ? p.id : 0;
+            const zn = this._zones ? Places.zoneAt(this._px, this._pz) : null, key = (p ? p.id : 0) + '|' + (zn ? zn.z : -1);
             if (this._terrKey !== key || this._terrIm !== im) {
                 this._terrKey = key; this._terrIm = im;
                 const c = bar.querySelector('canvas'), cg = c.getContext('2d'); cg.clearRect(0, 0, c.width, c.height);
                 if (im) { const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = Math.min(c.width / iw, c.height / ih); try { cg.drawImage(im, (c.width - iw * k) / 2, (c.height - ih * k) / 2, iw * k, ih * k); } catch (e) { } }
-                bar.querySelector('span').textContent = p ? 'Teren ' + Places.KIND[p.kind].of + ' ' + p.name : 'Tereny niczyje';
+                bar.querySelector('span').textContent = (p ? 'Teren ' + Places.KIND[p.kind].of + ' ' + p.name : 'Tereny niczyje') + (zn ? ' · strefa ' + Places.ZONE.names[zn.z] : '');
                 c.style.display = im ? '' : 'none';
             }
         }

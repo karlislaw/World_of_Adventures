@@ -41,10 +41,10 @@ const NoticeBoard = {
         const wood = new THREE.MeshLambertMaterial({ color: 0x6b4a2b }), dark = new THREE.MeshLambertMaterial({ color: 0x4a3220 });
         const paper = new THREE.MeshLambertMaterial({ color: 0xe9dfc4 }), roofM = new THREE.MeshLambertMaterial({ color: 0x7a3b2a });
         const box = (w, h, d, m, x, y, z, ry) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); if (ry) b.rotation.z = ry; g.add(b); return b; };
-        box(0.18, 2.7, 0.18, dark, -1.25, 1.35, 0); box(0.18, 2.7, 0.18, dark, 1.25, 1.35, 0);                  // słupy
+        box(0.18, 2.95, 0.18, dark, -1.25, 1.475, 0); box(0.18, 2.95, 0.18, dark, 1.25, 1.475, 0);                  // słupy
         box(2.7, 1.5, 0.1, wood, 0, 1.55, 0);                                                                   // deska
         box(2.5, 0.1, 0.14, dark, 0, 0.78, 0.04); box(2.5, 0.1, 0.14, dark, 0, 2.32, 0.04);                     // listwy
-        const rf = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.1, 0.85), roofM); rf.position.set(0, 2.88, 0.2); rf.rotation.x = 0.3; g.add(rf);   // daszek
+        const rf = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.1, 0.85), roofM); rf.position.set(0, 2.87, 0.12); rf.rotation.x = 0.3; g.add(rf);   // daszek
         const notes = [[-0.85, 1.85, 0.5, 0.65, 0.04], [-0.1, 1.7, 0.6, 0.8, -0.03], [0.7, 1.9, 0.55, 0.6, 0.05], [0.55, 1.35, 0.5, 0.45, -0.04], [-0.8, 1.25, 0.4, 0.4, 0.03]];
         for (const [x, y, w, h, r] of notes) { const p = box(w, h, 0.02, paper, x, y, 0.07); p.rotation.z = r; }   // kartki
         g.traverse(o => { if (o.isMesh) o.castShadow = false; });

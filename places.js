@@ -16,6 +16,11 @@ const Places = {
         village: { r: 900,  s: 12, z: 0.1,  of: 'wsi' },
         hamlet:  { r: 500,  s: 10, z: 0.4,  of: 'osady' }
     },
+    // Strefy: niebieska (bez PvP, bezpieczna eksploracja), żółta (PvP bez utraty przedmiotów), czerwona (najwięcej potworów i surowców).
+    // R = promień "terytorium" miejscowości wg jej wielkości [m]; t = odległość / R do najbliższej miejscowości (każda ma tablicę).
+    // t <= blue: niebieska; t <= yellow: żółta; dalej czerwona (także dzicz poza każdym terytorium).
+    // Przy pełnym kole żółta i czerwona zajmują tyle samo (yellow^2 = (1 + blue^2) / 2); blue 0,45 = ok. 20% koła, np. miasto: 2,25 km od tablicy.
+    ZONE: { R: { city: 5000, town: 3000, village: 1600, hamlet: 900 }, blue: 0.45, yellow: 0.775, names: ['niebieska', 'żółta', 'czerwona'], hubKinds: { city: 1, town: 1, village: 1, hamlet: 1 } },
     TILE_ZOOM: 11,
     _all: new Map(), _tiles: new Map(), _geo: null, _visited: new Map(), _vKey: null, _t: 0, _tileKey: '', _herbs: new Map(),
 
@@ -66,6 +71,16 @@ const Places = {
             if (sc < bs) { bs = sc; best = p; }
         }
         return best;
+    },
+    // Strefa w punkcie: { z: 0 niebieska | 1 żółta | 2 czerwona, t, hub }. Najbliższa miejscowość liczona względem jej wielkości (granice stref między miastami wychodzą naturalnie).
+    zoneAt(x, z, list) {
+        const Z = this.ZONE; let best = null, bt = 1e9;
+        for (const p of list || this._all.values()) {
+            const R = Z.R[p.kind]; if (!R) continue;
+            const dx = x - p.x, dz = z - p.z, t = Math.sqrt(dx * dx + dz * dz) / R;
+            if (t < bt) { bt = t; best = p; }
+        }
+        return { z: bt <= Z.blue ? 0 : bt <= Z.yellow ? 1 : 2, t: bt, hub: best };
     },
     _visit(x, z) {
         this._loadVisited();
